@@ -1,0 +1,125 @@
+// VibeSync's own icons and small parts (the design system's rules: a 16 grid, 1-unit strokes,
+// 0/45/90 degrees, axis-aligned strokes on half units).
+
+import { Theme, Type, Icons, Icon, Chamfer, Field } from "@vibeware";
+import { Fmt } from "types.slint";
+
+export global AppIcons {
+    out property <string> to-right: "M 2 8.5 L 14 8.5 M 10 4.5 L 14 8.5 L 10 12.5";
+    out property <string> to-left: "M 15 8.5 L 3 8.5 M 7 4.5 L 3 8.5 L 7 12.5";
+    out property <string> same: "M 3 6.5 L 14 6.5 M 3 10.5 L 14 10.5";
+    out property <string> skip: "M 4 8.5 L 13 8.5";
+    out property <string> move-right: "M 2 3.5 L 6.5 3.5 L 6.5 11.5 L 14 11.5 M 10.5 8 L 14 11.5 L 10.5 15";
+    out property <string> move-left: "M 15 3.5 L 10.5 3.5 L 10.5 11.5 L 3 11.5 M 6.5 8 L 3 11.5 L 6.5 15";
+    out property <string> both: "M 2 5.5 L 14 5.5 M 11 2.5 L 14 5.5 L 11 8.5 M 15 11.5 L 3 11.5 M 6 8.5 L 3 11.5 L 6 14.5";
+    out property <string> mirror: "M 2 8.5 L 12 8.5 M 8 4.5 L 12 8.5 L 8 12.5 M 14.5 3 L 14.5 14";
+    out property <string> update: "M 1 8.5 L 8 8.5 M 4.5 5 L 8 8.5 L 4.5 12 M 12.5 6 L 12.5 11 M 10 8.5 L 15 8.5";
+}
+
+// An action's icon, as SyncRow.action numbers them.
+export global Act {
+    pure public function icon(a: int) -> string {
+        if (a == 1) { return AppIcons.to-right; }
+        if (a == 2) { return AppIcons.to-left; }
+        if (a == 3 || a == 4) { return Icons.x; }
+        if (a == 5) { return AppIcons.move-right; }
+        if (a == 6) { return AppIcons.move-left; }
+        if (a == 7) { return AppIcons.both; }
+        if (a == 9) { return Icons.alert; }
+        if (a == 0) { return AppIcons.same; }
+        if (a == 8) { return AppIcons.skip; }
+        return "";
+    }
+    pure public function tint(a: int) -> color {
+        if (a == 1 || a == 2 || a == 5 || a == 6 || a == 7) { return Theme.accent; }
+        if (a == 3 || a == 4) { return Theme.danger; }
+        if (a == 9) { return Theme.warn; }
+        return Theme.ink-3;
+    }
+    pure public function mode-icon(m: int) -> string {
+        if (m == 1) { return AppIcons.mirror; }
+        if (m == 2) { return AppIcons.update; }
+        return AppIcons.both;
+    }
+}
+
+// A folder path shown, not edited: a quiet label, the path in mono, cut in the middle when it
+// does not fit (the drive and the last folder stay).
+export component PathBox inherits Rectangle {
+    in property <string> label;
+    in property <string> path;
+    height: Theme.control-h;
+    min-width: 120px;
+    horizontal-stretch: 1;
+    accessible-role: text;
+    accessible-label: root.label + " " + root.path;
+    Chamfer {
+        width: 100%;
+        height: 100%;
+        fill: Theme.bg;
+        stroke: Theme.line;
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 8px;
+        lab := Text {
+            text: root.label;
+            font-family: Type.mono;
+            font-size: Type.small;
+            color: Theme.ink-3;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            Text {
+                x: 0;
+                width: parent.width;
+                text: Fmt.elide(root.path, Math.floor(parent.width / Fmt.mono-advance));
+                font-family: Type.mono;
+                font-size: Type.small;
+                color: Theme.ink;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+    }
+}
+
+export component ChipView inherits Rectangle {
+    in property <string> text;
+    in property <bool> inert;
+    callback remove();
+    height: 22px;
+    width: lay.preferred-width;
+    Chamfer {
+        width: 100%;
+        height: 100%;
+        cut: 4px;
+        fill: Theme.surface-2;
+        stroke: Theme.line;
+    }
+    lay := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 3px;
+        spacing: 2px;
+        Text { text: root.text; font-family: Type.mono; font-size: Type.small; color: Theme.ink; vertical-alignment: center; accessible-role: none; }
+        Rectangle {
+            width: 18px;
+            accessible-role: button;
+            accessible-label: "Remove " + root.text;
+            accessible-action-default => { root.remove(); }
+            background: xa.has-hover ? Theme.surface-3 : transparent;
+            Icon { x: 1px; y: 3px; path: Icons.x; tint: xa.has-hover ? Theme.ink : Theme.ink-3; }
+            xa := TouchArea { enabled: !root.inert; clicked => { root.remove(); } }
+        }
+    }
+}
+
+// The chip field: its text is cleared when Rust says it was added (`seq` bumped).
+export component AddField inherits Field {
+    in property <int> seq;
+    changed seq => { self.text = ""; }
+}

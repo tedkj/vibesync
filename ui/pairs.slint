@@ -1,0 +1,154 @@
+// The left column: every pair (its name, how its last sync went, its mode) and New pair.
+
+import { ListView } from "std-widgets.slint";
+import { Theme, Type, Icons, Icon, Button, ButtonKind } from "@vibeware";
+import { PairRow } from "types.slint";
+import { Act } from "parts.slint";
+
+component PairItem inherits Rectangle {
+    in property <PairRow> pair;
+    in property <bool> inert;
+    callback picked();
+
+    height: 48px;
+    accessible-role: list-item;
+    accessible-label: root.pair.name;
+    accessible-description: root.pair.line;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.pair.selected;
+    accessible-action-default => { root.picked(); }
+
+    property <color> state-ink: root.pair.state == 1 ? Theme.ok : root.pair.state == 2 ? Theme.accent : root.pair.state == 3 ? Theme.warn : root.pair.state == 4 ? Theme.danger : Theme.line-strong;
+
+    background: root.pair.selected ? Theme.accent-soft : ta.has-hover ? Theme.surface-2 : transparent;
+    if root.pair.selected: Rectangle {
+        x: 0;
+        width: 2px;
+        background: Theme.accent;
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 6px;
+                height: 6px;
+                background: root.state-ink;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.pair.name;
+                overflow: elide;
+                color: Theme.ink;
+                font-size: Type.small;
+                font-weight: Type.strong;
+                accessible-role: none;
+            }
+            Text {
+                text: root.pair.line;
+                overflow: elide;
+                color: root.pair.state == 4 ? Theme.danger-text : Theme.ink-3;
+                font-size: Type.small;
+                accessible-role: none;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon { path: Act.mode-icon(root.pair.mode); tint: Theme.ink-3; }
+        }
+    }
+    ta := TouchArea {
+        enabled: !root.inert;
+        clicked => { root.picked(); }
+    }
+}
+
+export component PairList inherits Rectangle {
+    in property <[PairRow]> pairs;
+    in property <bool> inert;
+    in property <bool> busy;
+    callback picked(int);
+    // Up (-1) or Down (+1) in the list: the pair above or below the shown one (X15A11Y-2).
+    // Rust answers with the row now shown (or -1), for the list to keep it in view (X15R2BC-6).
+    callback key-moved(int) -> int;
+    callback add();
+
+    // The window's own background shows through (one fill per region).
+    VerticalLayout {
+        Rectangle {
+            height: 34px;
+            Text {
+                x: 14px;
+                text: "Pairs";
+                font-family: Type.mono;
+                font-size: Type.small;
+                color: Theme.ink-3;
+                vertical-alignment: center;
+                height: parent.height;
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            // A Tab stop, so the keyboard can switch pairs too: Up and Down pick the pair above or
+            // below (X15A11Y-2), as in the plan table.
+            pair-focus := FocusScope {
+                accessible-role: AccessibleRole.list;
+                accessible-label: "Pairs";
+                focus-on-tab-navigation: !root.inert;
+                key-pressed(e) => {
+                    if (root.inert) {
+                        return reject;
+                    }
+                    let d = e.text == Key.UpArrow ? -1 : e.text == Key.DownArrow ? 1 : 0;
+                    if (d == 0) {
+                        return reject;
+                    }
+                    let i = root.key-moved(d);
+                    // The picked pair's row stays in view (X15R2BC-6), as in Print's lists.
+                    if (i >= 0) {
+                        let top = i * 48px;
+                        if (top < -list.content-y) {
+                            list.content-y = -top;
+                        } else if (top + 48px > -list.content-y + list.visible-height) {
+                            list.content-y = -(top + 48px - list.visible-height);
+                        }
+                    }
+                    accept
+                }
+                list := ListView {
+                    for p[i] in root.pairs: PairItem {
+                        pair: p;
+                        inert: root.inert || root.busy;
+                        picked => {
+                            pair-focus.focus();
+                            root.picked(i);
+                        }
+                    }
+                }
+                Rectangle {
+                    border-width: pair-focus.has-focus ? 1px : 0;
+                    border-color: Theme.focus.with-alpha(0.35);
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.line; }
+        HorizontalLayout {
+            padding: 10px;
+            Button {
+                text: "New pair";
+                icon: Icons.plus;
+                kind: ButtonKind.ghost;
+                inert: root.inert;
+                enabled: !root.busy;
+                horizontal-stretch: 1;
+                clicked => { root.add(); }
+            }
+        }
+    }
+}

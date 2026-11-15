@@ -1,0 +1,107 @@
+// What Rust hands the window. Rust owns every decision; these only carry.
+
+// One pair in the list. state: 0 never synced, 1 ok, 2 working, 3 warnings or cancelled,
+// 4 failed. mode: 0 two-way, 1 mirror, 2 update.
+export struct PairRow {
+    name: string,
+    line: string,
+    state: int,
+    mode: int,
+    selected: bool,
+}
+
+// One row of the preview.
+// kind: 0 file, 1 folder (it heads the rows below it), 2 a folder handled whole, 3 left alone.
+// action: 0 same, 1 copy right, 2 copy left, 3 remove left, 4 remove right, 5 move right,
+//         6 move left, 7 keep both, 8 skip, 9 an unresolved conflict, 10 nothing (a folder on
+//         both sides).
+// outcome: 0 not done (yet), 1 done, 2 failed, 3 left as it was.
+export struct SyncRow {
+    kind: int,
+    name: string,
+    // The folder it is in, for rows whose folder heading is not right above (a filtered view).
+    folder: string,
+    l-size: string,
+    l-time: string,
+    l-note: string,
+    l-changed: bool,
+    r-size: string,
+    r-time: string,
+    r-note: string,
+    r-changed: bool,
+    action: int,
+    action-text: string,
+    chosen: bool,
+    can-change: bool,
+    outcome: int,
+    tip: string,
+    a11y: string,
+    selected: bool,
+    cursor: bool,
+}
+
+// One total of the strip above the table, which is also the filter.
+export struct Total {
+    label: string,
+    // The action it stands for (as SyncRow.action), or -1 for "Changes", -2 for "All".
+    action: int,
+    on: bool,
+}
+
+export struct Chip {
+    text: string,
+    index: int,
+}
+
+export struct ChipLine {
+    chips: [Chip],
+}
+
+// kind: 0 info, 1 warn, 2 error, 3 ok.
+export struct Note {
+    text: string,
+    kind: int,
+}
+
+// A line above the preview (a safety stop, a state that was not used, a sync's result), with
+// an optional button. kind as Note's.
+export struct Banner {
+    text: string,
+    kind: int,
+    action: string,
+}
+
+// Text helpers only Rust can do (the window cannot cut a string): paths elided in the middle.
+export global Fmt {
+    pure callback elide(string, int) -> string;
+    // Cascadia Mono's advance at 12 px: how many characters fit a width.
+    out property <length> mono-advance: 7.03px;
+}
+
+// The pair dialog's state (one at a time). Rust fills it, hears every edit, and reads it back
+// to check and save.
+export global Form {
+    in-out property <string> left;
+    in-out property <string> right;
+    in-out property <string> name;
+    in-out property <int> mode;
+    in-out property <int> compare;
+    in-out property <int> keep: 1;
+    in-out property <bool> compare-on-open;
+    in property <[ChipLine]> chips;
+    // Bumped when a typed exclusion was taken (the field empties).
+    in property <int> chip-seq;
+    in property <bool> has-dev;
+    in property <[Note]> notes;
+    in property <bool> can-save;
+    in property <bool> editing;
+    callback changed();
+    callback browse(int);
+    callback chip-add(string);
+    callback chip-remove(int);
+    callback developer();
+    // Escape in field `which` (0 left, 1 right, 2 name): true when Rust put the pair's saved
+    // text back (the Escape goes no further); false when there was nothing to put back (it goes
+    // on up: the dialog cancels).
+    callback field-escaped(int) -> bool;
+}

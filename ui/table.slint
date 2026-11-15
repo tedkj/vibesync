@@ -1,0 +1,425 @@
+// The preview: the totals (which are also the filter), then one row per file and folder: its
+// name, the left's size and time, what the sync will do (click it to choose another), the
+// right's. A virtualized list: 100 000 rows cost what 30 do.
+
+import { ListView } from "std-widgets.slint";
+import { Theme, Type, Icons, Icon, Chamfer, Button, ButtonKind, TipArea, Menu, MenuEntry } from "@vibeware";
+import { SyncRow, Total, Fmt } from "types.slint";
+import { AppIcons, Act } from "parts.slint";
+
+// The width of a side's cell (size, then modified time) and of the action cell.
+global Cols {
+    out property <length> size-w: 60px;
+    out property <length> time-w: 114px;
+    out property <length> side-w: 182px;
+    out property <length> act-w: 132px;
+}
+
+component Side inherits HorizontalLayout {
+    in property <string> size;
+    in property <string> time;
+    in property <string> note;
+    in property <bool> changed;
+    in property <bool> dim;
+    width: Cols.side-w;
+    spacing: 8px;
+    property <color> ink: root.dim ? Theme.ink-3 : root.changed ? Theme.ink : Theme.ink-2;
+    if root.note == "": Text {
+        width: Cols.size-w;
+        text: root.size;
+        font-family: Type.mono;
+        font-size: Type.small;
+        color: root.ink;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    if root.note == "": Text {
+        width: Cols.time-w;
+        text: root.time;
+        font-family: Type.mono;
+        font-size: Type.small;
+        color: root.ink;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    if root.note != "": Text {
+        width: Cols.side-w;
+        text: root.note;
+        font-size: Type.small;
+        color: Theme.ink-3;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+}
+
+component SyncItem inherits Rectangle {
+    in property <SyncRow> item;
+    in property <bool> focused;
+    in property <bool> inert;
+    in property <[MenuEntry]> menu-entries;
+    callback pressed(bool, bool);
+    callback menu-asked();
+    callback menu-picked(int);
+
+    function open-menu() {
+        if (root.item.can-change && !root.inert) {
+            root.menu-asked();
+            menu.show();
+        }
+    }
+
+    height: Theme.row-h;
+    // One accessibility node per row (the texts inside are not nodes of their own).
+    accessible-role: list-item;
+    accessible-label: root.item.a11y;
+    accessible-description: root.item.action-text + (root.item.tip != "" ? ". " + root.item.tip : "");
+    accessible-item-selectable: true;
+    accessible-item-selected: root.item.selected;
+    accessible-action-default => { root.open-menu(); }
+
+    property <bool> folder: root.item.kind == 1;
+    property <int> shown: root.item.outcome == 1 ? -1 : root.item.outcome == 2 ? -2 : root.item.outcome == 3 ? 8 : root.item.action;
+    property <color> act-ink: root.item.outcome == 1 ? Theme.ok : root.item.outcome == 2 ? Theme.danger : Act.tint(root.item.action);
+
+    background: root.item.selected ? Theme.accent-soft : root.folder ? Theme.surface-2 : tip.has-hover ? Theme.surface-2 : transparent;
+    border-width: root.item.cursor && root.focused ? 1px : 0;
+    border-color: Theme.accent;
+    if root.item.selected: Rectangle {
+        x: 0;
+        width: 2px;
+        background: Theme.accent;
+    }
+    tip := TipArea {
+        tooltip: root.item.tip;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.pressed(e.modifiers.control, e.modifiers.shift);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                path: root.item.kind == 3 ? Icons.link : root.folder || root.item.kind == 2 ? Icons.folder : Icons.file;
+                tint: root.folder || root.item.kind == 2 ? Theme.accent : Theme.ink-3;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            min-width: 0px;
+            clip: true;
+            Text {
+                x: 0;
+                width: parent.width;
+                height: parent.height;
+                // A folder's path is cut in the middle (its first and last folders stay);
+                // proportional type, so a little early, and the end ellipsis catches the rest.
+                text: root.folder ? Fmt.elide(root.item.name, Math.floor(parent.width / 7px)) : root.item.name;
+                overflow: elide;
+                color: root.folder ? Theme.ink-2 : Theme.ink;
+                font-size: Type.small;
+                font-weight: root.folder ? Type.strong : Type.regular;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+        Side {
+            size: root.item.l-size;
+            time: root.item.l-time;
+            note: root.item.l-note;
+            changed: root.item.l-changed;
+        }
+        cell := Rectangle {
+            width: Cols.act-w;
+            if root.item.can-change && (area.has-hover || root.item.chosen): Chamfer {
+                y: 3px;
+                height: parent.height - 6px;
+                cut: 4px;
+                fill: area.has-hover ? Theme.surface-3 : transparent;
+                stroke: root.item.chosen ? Theme.line-strong : Theme.line;
+            }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 6px;
+                spacing: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        path: root.shown == -1 ? Icons.check : root.shown == -2 ? Icons.alert : Act.icon(root.shown);
+                        tint: root.act-ink;
+                    }
+                }
+                Text {
+                    text: root.item.action-text;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    color: root.item.action == 10 ? Theme.ink-3 : Theme.as-text(root.act-ink);
+                    font-size: Type.small;
+                    font-weight: root.item.chosen ? Type.strong : Type.regular;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+                // A folder on both sides has nothing to do of its own: its menu (for what is
+                // inside) shows on hover.
+                if root.item.can-change && (root.item.action != 10 || area.has-hover): VerticalLayout {
+                    alignment: center;
+                    Icon { path: Icons.chevron-down; tint: area.has-hover ? Theme.ink-2 : Theme.ink-3; }
+                }
+            }
+            area := TouchArea {
+                enabled: root.item.can-change && !root.inert;
+                mouse-cursor: self.enabled ? pointer : default;
+                clicked => { root.open-menu(); }
+            }
+        }
+        Side {
+            size: root.item.r-size;
+            time: root.item.r-time;
+            note: root.item.r-note;
+            changed: root.item.r-changed;
+        }
+    }
+    menu := Menu {
+        x: cell.x;
+        y: root.height;
+        menu-width: 250px;
+        entries: root.menu-entries;
+        activated(k) => { root.menu-picked(k); }
+    }
+}
+
+component Head inherits Text {
+    font-family: Type.mono;
+    font-size: Type.small;
+    color: Theme.ink-3;
+    vertical-alignment: center;
+    accessible-role: none;
+}
+
+// One total of the strip: a filter when clicked (the chosen one carries the signal bar).
+component TotalChip inherits Rectangle {
+    in property <Total> total;
+    in property <bool> inert;
+    callback picked();
+    min-width: t.preferred-width + 20px;
+    height: 26px;
+    accessible-role: tab;
+    accessible-label: root.total.label;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.total.on;
+    accessible-action-default => { root.picked(); }
+    background: root.total.on ? Theme.surface-3 : ta.has-hover ? Theme.surface-2 : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        if Act.icon(root.total.action) != "": VerticalLayout {
+            alignment: center;
+            Icon { path: Act.icon(root.total.action); tint: Act.tint(root.total.action); }
+        }
+        t := Text {
+            text: root.total.label;
+            color: root.total.on ? Theme.ink : Theme.ink-2;
+            font-size: Type.small;
+            font-weight: root.total.on ? Type.strong : Type.regular;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+    if root.total.on: Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: Theme.accent;
+    }
+    ta := TouchArea {
+        enabled: !root.inert;
+        clicked => { root.picked(); }
+    }
+}
+
+export component SyncTable inherits Rectangle {
+    in property <[SyncRow]> rows;
+    in property <[Total]> totals;
+    // When there are no rows: what to say, and whether it is an error (red) or work under way.
+    in property <string> placeholder;
+    in property <bool> placeholder-error;
+    in property <bool> offer-compare;
+    in property <int> cursor-index: -1;
+    in property <int> scroll-seq;
+    in property <bool> inert;
+    in property <[MenuEntry]> menu-entries;
+    callback total-picked(int);
+    callback row-pressed(int, bool, bool);
+    callback menu-asked(int);
+    callback menu-picked(int);
+    // text, ctrl, shift, rows per page
+    callback list-key(string, bool, bool, int) -> bool;
+    callback compare();
+
+    public function focus-list() {
+        list-focus.focus();
+    }
+
+    // The keyboard comes back to the list when nothing is in front of it any more (a dialog
+    // closed, a sync ended).
+    changed inert => {
+        if (!self.inert) {
+            list-focus.focus();
+        }
+    }
+    init => { list-focus.focus(); }
+
+    function scroll-to-cursor() {
+        if (root.cursor-index >= 0) {
+            let top = root.cursor-index * Theme.row-h;
+            if (top < -list.content-y) {
+                list.content-y = -top;
+            } else if (top + Theme.row-h > -list.content-y + list.visible-height) {
+                list.content-y = -(top + Theme.row-h - list.visible-height);
+            }
+        }
+    }
+
+    // A scroll in the `changed` handler lands before layout (End left the last row half out
+    // of sight): run it from a 1 ms timer, twice (one pass was measured not to be enough).
+    property <int> scroll-passes;
+    scroll-later := Timer {
+        interval: 1ms;
+        running: false;
+        triggered => {
+            root.scroll-to-cursor();
+            root.scroll-passes += 1;
+            if (root.scroll-passes >= 2) {
+                self.running = false;
+            }
+        }
+    }
+
+    changed scroll-seq => {
+        root.scroll-passes = 0;
+        scroll-later.running = true;
+    }
+
+    background: Theme.surface;
+    accessible-role: groupbox;
+    accessible-label: "Preview";
+
+    VerticalLayout {
+        // The totals, which are also the filter.
+        if root.totals.length > 0: Rectangle {
+            height: 38px;
+            // At the minimum width with every kind of change, the last totals are cut, not
+            // pushed over the edge.
+            clip: true;
+            accessible-role: tab-list;
+            accessible-label: "Show";
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 2px;
+                alignment: start;
+                for t[i] in root.totals: VerticalLayout {
+                    alignment: center;
+                    TotalChip {
+                        total: t;
+                        inert: root.inert;
+                        picked => { root.total-picked(i); }
+                    }
+                }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+        }
+
+        // Column heads.
+        Rectangle {
+            height: 24px;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 8px;
+                Rectangle { width: 16px; }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    preferred-width: 0px;
+                    min-width: 0px;
+                    Head { x: 0; text: "NAME"; }
+                }
+                Rectangle {
+                    width: Cols.side-w;
+                    Head { x: Cols.size-w + 8px; text: "LEFT"; }
+                }
+                Rectangle {
+                    width: Cols.act-w;
+                    Head { x: 8px; text: "ACTION"; }
+                }
+                Rectangle {
+                    width: Cols.side-w;
+                    Head { x: Cols.size-w + 8px; text: "RIGHT"; }
+                }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+        }
+
+        // The rows.
+        Rectangle {
+            vertical-stretch: 1;
+            list-focus := FocusScope {
+                accessible-role: AccessibleRole.list;
+                accessible-label: "Changes";
+                focus-on-tab-navigation: !root.inert;
+                key-pressed(e) => {
+                    if (!root.inert && root.list-key(e.text, e.modifiers.control, e.modifiers.shift, Math.max(1, Math.floor(list.visible-height / Theme.row-h) - 1))) {
+                        return accept;
+                    }
+                    reject
+                }
+                list := ListView {
+                    for r[i] in root.rows: SyncItem {
+                        item: r;
+                        focused: list-focus.has-focus;
+                        inert: root.inert;
+                        menu-entries: root.menu-entries;
+                        pressed(ctrl, shift) => {
+                            list-focus.focus();
+                            root.row-pressed(i, ctrl, shift);
+                        }
+                        menu-asked => { root.menu-asked(i); }
+                        menu-picked(k) => {
+                            root.menu-picked(k);
+                            list-focus.focus();
+                        }
+                    }
+                }
+                Rectangle {
+                    border-width: list-focus.has-focus ? 1px : 0;
+                    border-color: Theme.focus.with-alpha(0.35);
+                }
+            }
+            if root.rows.length == 0 && root.placeholder != "": VerticalLayout {
+                alignment: center;
+                spacing: 12px;
+                padding: 24px;
+                Text {
+                    text: root.placeholder;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                    min-height: self.preferred-height; // in an `if` row (Slint 1.18.1 measures it as one line)
+                    color: root.placeholder-error ? Theme.danger-text : Theme.ink-3;
+                    font-size: Type.small;
+                }
+                if root.offer-compare: HorizontalLayout {
+                    alignment: center;
+                    Button { text: "Compare"; icon: Icons.refresh; kind: ButtonKind.secondary; inert: root.inert; tooltip: "Compare (F5)"; clicked => { root.compare(); } }
+                }
+            }
+        }
+    }
+}

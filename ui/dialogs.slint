@@ -1,0 +1,215 @@
+// The pair dialog (new, or a pair's settings) and a plain confirm.
+
+import { Theme, Type, Icons, Icon, Button, ButtonKind, CopyButton, Dialog, Checkbox, Segmented, Select, Field } from "@vibeware";
+import { Form } from "types.slint";
+import { ChipView, AddField } from "parts.slint";
+
+component Label inherits Text {
+    width: 92px;
+    horizontal-alignment: right;
+    vertical-alignment: center;
+    font-size: Type.small;
+    color: Theme.ink-2;
+}
+
+component Hint inherits Text {
+    vertical-alignment: center;
+    font-size: Type.small;
+    color: Theme.ink-3;
+    overflow: elide;
+    horizontal-stretch: 1;
+}
+
+export component PairDialog {
+    in property <bool> top: true;
+    callback save();
+    callback cancelled();
+    callback remove();
+    callback opening();
+
+    Dialog {
+        width: root.width;
+        height: root.height;
+        title: Form.editing ? "Pair settings" : "New pair";
+        dialog-width: 640px;
+        top: root.top;
+        // Enter in a field is not Save: a half-filled pair must not go.
+        enter-accepts: false;
+        opening => { root.opening(); }
+        cancelled => { root.cancelled(); }
+        VerticalLayout {
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 12px;
+                Label { text: "Left"; }
+                Field { inert: !root.top; a11y-name: "Left folder"; placeholder: "D:\\Photos"; mono: true; text <=> Form.left; edited => { Form.changed(); } escaped => { Form.field-escaped(0) } }
+                Button { inert: !root.top; text: "Browse"; label: "Browse for the left folder"; icon: Icons.folder; clicked => { Form.browse(0); } }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Label { text: "Right"; }
+                Field { inert: !root.top; a11y-name: "Right folder"; placeholder: "E:\\Photos, or \\\\server\\share\\folder"; mono: true; text <=> Form.right; edited => { Form.changed(); } escaped => { Form.field-escaped(1) } }
+                Button { inert: !root.top; text: "Browse"; label: "Browse for the right folder"; icon: Icons.folder; clicked => { Form.browse(1); } }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Label { text: "Name"; }
+                Field { inert: !root.top; a11y-name: "Name"; placeholder: "the left folder's name"; text <=> Form.name; edited => { Form.changed(); } escaped => { Form.field-escaped(2) } }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Label { text: "Mode"; }
+                Segmented {
+                    inert: !root.top;
+                    label: "Mode";
+                    options: ["Two-way", "Mirror →", "Update →"];
+                    selected <=> Form.mode;
+                    changed => { Form.changed(); }
+                }
+                Hint {
+                    text: Form.mode == 0 ? "changes on either side go to the other" : Form.mode == 1 ? "the right becomes a copy of the left" : "new and changed go right; never removes";
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Label { text: "Compare"; }
+                Segmented {
+                    inert: !root.top;
+                    label: "Compare";
+                    options: ["Size and time", "Content"];
+                    selected <=> Form.compare;
+                    changed => { Form.changed(); }
+                }
+                Hint { text: Form.compare == 0 ? "quick: what the file system says" : "reads every file on both sides: slower"; }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Label { text: "Old versions"; }
+                Select {
+                    inert: !root.top;
+                    label: "Keep old versions";
+                    width: 130px;
+                    options: ["7 days", "30 days", "90 days", "Forever"];
+                    selected <=> Form.keep;
+                    changed => { Form.changed(); }
+                }
+                Hint { text: "what a sync replaces or removes is kept this long"; }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Label { text: "Leave out"; vertical-alignment: TextVerticalAlignment.top; height: 22px; }
+                VerticalLayout {
+                    spacing: 4px;
+                    horizontal-stretch: 1;
+                    for line in Form.chips: HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        for c in line.chips: ChipView {
+                            text: c.text;
+                            inert: !root.top;
+                            remove => { Form.chip-remove(c.index); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        add := AddField {
+                            inert: !root.top;
+                            a11y-name: "Leave out also";
+                            placeholder: "a folder name or *.ext";
+                            mono: true;
+                            seq: Form.chip-seq;
+                            accepted(t) => { Form.chip-add(t); }
+                            // Its saved text is none: Escape empties it, or goes on up when empty.
+                            escaped => {
+                                if (self.text == "") {
+                                    return false;
+                                }
+                                self.text = "";
+                                true
+                            }
+                        }
+                        Button { inert: !root.top; text: "Add"; label: "Add to left out"; clicked => { Form.chip-add(add.text); } }
+                        Button { inert: !root.top; text: "Developer folders"; tooltip: "node_modules, target, dist, .next and the other rebuildable ones (not .git)"; enabled: !Form.has-dev; clicked => { Form.developer(); } }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Rectangle { width: 92px; }
+                Checkbox {
+                    inert: !root.top;
+                    text: "Compare when the pair is opened";
+                    checked <=> Form.compare-on-open;
+                    toggled => { Form.changed(); }
+                }
+            }
+            if Form.notes.length > 0: HorizontalLayout {
+                spacing: 12px;
+                Rectangle { width: 92px; }
+                VerticalLayout {
+                    spacing: 3px;
+                    horizontal-stretch: 1;
+                    for n in Form.notes: HorizontalLayout {
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: start;
+                            Icon {
+                                path: n.kind == 2 || n.kind == 1 ? Icons.alert : n.kind == 3 ? Icons.check : Icons.info;
+                                tint: n.kind == 2 ? Theme.danger : n.kind == 1 ? Theme.warn : n.kind == 3 ? Theme.ok : Theme.ink-3;
+                            }
+                        }
+                        Text {
+                            text: n.text;
+                            wrap: word-wrap;
+                            // In a `for` row: Slint 1.18.1 measures it as one line; this floors it.
+                            min-height: self.preferred-height;
+                            horizontal-stretch: 1;
+                            font-size: Type.small;
+                            color: n.kind == 2 ? Theme.danger-text : n.kind == 1 ? Theme.warn-text : Theme.ink-2;
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            if Form.editing: Button { inert: !root.top; text: "Remove pair"; icon: Icons.trash; kind: ButtonKind.ghost; clicked => { root.remove(); } }
+            Rectangle { horizontal-stretch: 1; }
+            Button { inert: !root.top; text: "Cancel"; kind: ButtonKind.ghost; clicked => { root.cancelled(); } }
+            Button { inert: !root.top; text: "Save"; kind: ButtonKind.primary; enabled: Form.can-save; label: "Save pair"; clicked => { root.save(); } }
+        }
+    }
+}
+
+// A question with one way forward and one back. Enter only presses the focused button: a stray
+// Enter never removes anything.
+export component ConfirmDialog {
+    in property <string> title;
+    in property <string> body;
+    in property <string> ok-text: "OK";
+    in property <bool> danger;
+    in property <bool> top: true;
+    callback accepted();
+    callback cancelled();
+    callback opening();
+    callback copy(string) -> bool;
+
+    Dialog {
+        width: root.width;
+        height: root.height;
+        title: root.title;
+        dialog-width: 460px;
+        top: root.top;
+        enter-accepts: false;
+        opening => { root.opening(); }
+        cancelled => { root.cancelled(); }
+        Text { text: root.body; wrap: word-wrap; font-size: Type.body; color: Theme.ink-2; }
+        HorizontalLayout {
+            spacing: 8px;
+            CopyButton { inert: !root.top; caption: "Copy"; copy => { root.copy(root.title + "\n\n" + root.body) } }
+            Rectangle { horizontal-stretch: 1; }
+            Button { inert: !root.top; text: "Cancel"; kind: ButtonKind.ghost; clicked => { root.cancelled(); } }
+            Button { inert: !root.top; text: root.ok-text; kind: root.danger ? ButtonKind.danger : ButtonKind.primary; clicked => { root.accepted(); } }
+        }
+    }
+}

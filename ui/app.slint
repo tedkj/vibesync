@@ -1,0 +1,467 @@
+// VibeSync's main window. Layout and drawing only; every decision is made in Rust.
+
+import { Theme, Type, Icons, Icon, Chamfer, IconButton, Button, ButtonKind, Segmented, ProgressBar, TipLayer, Toast, ToastKind, MenuEntry } from "@vibeware";
+import { Brand, AboutDialog, CheckRow } from "brand.slint";
+import { PairRow, SyncRow, Total, Chip, ChipLine, Note, Banner, Fmt, Form } from "types.slint";
+import { AppIcons, Act, PathBox } from "parts.slint";
+import { PairList } from "pairs.slint";
+import { SyncTable } from "table.slint";
+import { PairDialog, ConfirmDialog } from "dialogs.slint";
+
+export { PairRow, SyncRow, Total, Chip, ChipLine, Note, Banner, Fmt, Form }
+
+export struct ToastItem {
+    id: int,
+    text: string,
+    kind: ToastKind,
+    action: string,
+}
+
+component BannerLine inherits Rectangle {
+    in property <Banner> banner;
+    in property <bool> inert;
+    callback action();
+    property <color> ink: root.banner.kind == 2 ? Theme.danger : root.banner.kind == 1 ? Theme.warn : root.banner.kind == 3 ? Theme.ok : Theme.ink-3;
+    height: max(36px, lay.preferred-height);
+    background: Theme.surface;
+    Rectangle { x: 0; width: 2px; background: root.ink; }
+    lay := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                path: root.banner.kind == 3 ? Icons.check : root.banner.kind == 0 ? Icons.info : Icons.alert;
+                tint: root.ink;
+            }
+        }
+        Text {
+            text: root.banner.text;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            font-size: Type.small;
+            color: root.banner.kind == 2 ? Theme.danger-text : Theme.ink-2;
+        }
+        if root.banner.action != "": VerticalLayout {
+            alignment: center;
+            Button { text: root.banner.action; kind: ButtonKind.secondary; inert: root.inert; clicked => { root.action(); } }
+        }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+}
+
+export component AppWindow inherits Window {
+    title: "VibeSync";
+    icon: @image-url("../assets/app-128.png");
+    preferred-width: 1240px;
+    preferred-height: 760px;
+    min-width: 1000px;
+    min-height: 560px;
+    background: Theme.bg;
+    default-font-family: Type.ui;
+    default-font-size: Type.small;
+    default-font-weight: Type.regular;
+
+    in property <string> version;
+    in property <string> status-left;
+    in property <string> status-right;
+    in property <bool> status-warn;
+    in property <[ToastItem]> toasts;
+    in-out property <bool> about-open;
+    // About's version line and its install check (the controller's words and states).
+    in property <string> about-line;
+    in property <[CheckRow]> check-rows;
+    in property <bool> checking;
+    in property <bool> checked;
+
+    // The pairs.
+    in property <[PairRow]> pairs;
+    in property <bool> has-pair;
+    // The empty state's two picks so far.
+    in property <string> pick-left;
+    in property <string> pick-right;
+    // The selected pair.
+    in property <string> pair-name;
+    in property <string> left-path;
+    in property <string> right-path;
+    in property <int> mode;
+    in property <int> compare-method;
+    in property <bool> busy;
+    in property <bool> syncing;
+    in property <bool> can-compare;
+    in property <bool> can-sync;
+    in property <string> sync-tip;
+    // 0..1 while working, below -1 for nothing; and what is being done.
+    in property <float> progress: -2;
+    in property <string> progress-text;
+    in property <[Banner]> banners;
+    // The preview.
+    in property <[SyncRow]> rows;
+    in property <[Total]> totals;
+    in property <string> placeholder;
+    in property <bool> placeholder-error;
+    in property <bool> offer-compare;
+    in property <int> cursor-index: -1;
+    in property <int> scroll-seq;
+    in property <[MenuEntry]> menu-entries;
+    // Dialogs.
+    in-out property <bool> pair-dialog-open;
+    in-out property <bool> confirm-open;
+    in property <string> confirm-title;
+    in property <string> confirm-body;
+    in property <string> confirm-ok: "OK";
+    in property <bool> confirm-danger;
+
+    out property <bool> dialog-open: root.about-open || root.pair-dialog-open || root.confirm-open;
+    property <bool> inert: root.dialog-open;
+
+    callback toggle-theme();
+    // About: "Check this install" pressed (the controller runs it on a worker, once at a time),
+    // and the website link.
+    callback check-install();
+    callback open-site();
+    callback toast-action(int);
+    callback toast-dismissed(int);
+    // The last dialog closed: the toasts that go by themselves get their full time again.
+    callback dialogs-closed();
+    callback copy-text(string) -> bool;
+    callback pair-picked(int);
+    // Up/Down in the pair list: the row now shown, or -1 (X15R2BC-6).
+    callback pair-key(int) -> int;
+    callback new-pair();
+    callback browse-empty(int);
+    callback pair-settings();
+    callback mode-picked(int);
+    callback compare-picked(int);
+    callback compare();
+    callback sync();
+    callback cancel();
+    callback banner-action(int);
+    callback total-picked(int);
+    callback row-pressed(int, bool, bool);
+    callback menu-asked(int);
+    callback menu-picked(int);
+    callback list-key(string, bool, bool, int) -> bool;
+    // Keys nothing else took: text, ctrl, shift.
+    callback window-key(string, bool, bool) -> bool;
+    callback pair-dialog-save();
+    callback pair-dialog-cancel();
+    callback pair-dialog-remove();
+    callback confirm-accepted();
+    callback confirm-cancelled();
+
+    changed dialog-open => {
+        if (!self.dialog-open) {
+            root.dialogs-closed();
+        }
+    }
+
+    keys := FocusScope {
+        focus-on-click: false;
+        // The window's key catcher is no Tab stop: a Tab past a dialog's last button must not land
+        // here, where Escape would not reach the dialog (About v2 has three stops; 2026-11-04).
+        focus-on-tab-navigation: false;
+        key-pressed(e) => {
+            if (!root.dialog-open && root.window-key(e.text, e.modifiers.control, e.modifiers.shift)) {
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // ---- the bar ----
+            Rectangle {
+                height: 48px;
+                // (On the window's own background: filled once, by the window.)
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    Brand {}
+                    Rectangle { horizontal-stretch: 1; }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            icon: Icons.theme;
+                            label: "Theme";
+                            tooltip: Theme.dark ? "Light theme" : "Dark theme";
+                            inert: root.dialog-open;
+                            clicked => { root.toggle-theme(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            icon: Icons.info;
+                            label: "About";
+                            tooltip: "About VibeSync";
+                            inert: root.dialog-open;
+                            clicked => { root.about-open = true; }
+                        }
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+
+            // ---- the work area: the pairs, the selected pair ----
+            HorizontalLayout {
+                vertical-stretch: 1;
+                PairList {
+                    width: 236px;
+                    pairs: root.pairs;
+                    inert: root.inert;
+                    busy: root.syncing;
+                    picked(i) => { root.pair-picked(i); }
+                    key-moved(d) => { root.pair-key(d) }
+                    add => { root.new-pair(); }
+                }
+                Rectangle { width: 1px; background: Theme.line; }
+                if !root.has-pair: Rectangle {
+                    horizontal-stretch: 1;
+                    background: Theme.surface;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 14px;
+                        padding: 24px;
+                        HorizontalLayout {
+                            alignment: center;
+                            Icon { path: AppIcons.both; tint: Theme.ink-3; }
+                        }
+                        Text {
+                            text: "Pick two folders";
+                            horizontal-alignment: center;
+                            font-size: Type.body;
+                            font-weight: Type.strong;
+                            color: Theme.ink;
+                        }
+                        Text {
+                            text: "VibeSync keeps them the same, both ways or one way, and shows every change before it makes one.";
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                            min-height: self.preferred-height; // in an `if` row (Slint 1.18.1 measures it as one line)
+                            color: Theme.ink-3;
+                            font-size: Type.small;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 12px;
+                            VerticalLayout {
+                                spacing: 6px;
+                                width: 260px;
+                                Button { text: "Left folder…"; label: "Browse for the left folder"; icon: Icons.folder; inert: root.inert; clicked => { root.browse-empty(0); } }
+                                Text { text: root.pick-left != "" ? Fmt.elide(root.pick-left, 36) : "not chosen yet"; font-family: Type.mono; color: root.pick-left != "" ? Theme.ink-2 : Theme.ink-3; horizontal-alignment: center; overflow: elide; }
+                            }
+                            VerticalLayout {
+                                alignment: start;
+                                Rectangle {
+                                    height: Theme.control-h;
+                                    Icon { path: AppIcons.both; tint: Theme.ink-3; }
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 6px;
+                                width: 260px;
+                                Button { text: "Right folder…"; label: "Browse for the right folder"; icon: Icons.folder; inert: root.inert; clicked => { root.browse-empty(1); } }
+                                Text { text: root.pick-right != "" ? Fmt.elide(root.pick-right, 36) : "not chosen yet"; font-family: Type.mono; color: root.pick-right != "" ? Theme.ink-2 : Theme.ink-3; horizontal-alignment: center; overflow: elide; }
+                            }
+                        }
+                    }
+                }
+                if root.has-pair: VerticalLayout {
+                    horizontal-stretch: 1;
+                    // The pair: its two folders, how it syncs, Compare and Sync.
+                    Rectangle {
+                        background: Theme.surface;
+                        height: head.preferred-height;
+                        head := VerticalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            padding-top: 12px;
+                            padding-bottom: 12px;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                PathBox { label: "LEFT"; path: root.left-path; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Icon { path: Act.mode-icon(root.mode); tint: Theme.accent; }
+                                }
+                                PathBox { label: "RIGHT"; path: root.right-path; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconButton {
+                                        icon: Icons.settings;
+                                        label: "Pair settings";
+                                        tooltip: "Pair settings";
+                                        inert: root.inert;
+                                        enabled: !root.busy;
+                                        clicked => { root.pair-settings(); }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Segmented {
+                                    label: "Mode";
+                                    options: ["Two-way", "Mirror →", "Update →"];
+                                    selected: root.mode;
+                                    controlled: true;
+                                    inert: root.inert || root.busy;
+                                    changed(i) => { root.mode-picked(i); }
+                                }
+                                Segmented {
+                                    label: "Compare by";
+                                    options: ["Size and time", "Content"];
+                                    selected: root.compare-method;
+                                    controlled: true;
+                                    inert: root.inert || root.busy;
+                                    changed(i) => { root.compare-picked(i); }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                if !root.busy: Button {
+                                    text: "Compare";
+                                    icon: Icons.refresh;
+                                    tooltip: "Compare both folders again (F5)";
+                                    enabled: root.can-compare;
+                                    inert: root.inert;
+                                    clicked => { root.compare(); }
+                                }
+                                if !root.busy: Button {
+                                    text: "Sync";
+                                    icon: AppIcons.both;
+                                    kind: ButtonKind.primary;
+                                    tooltip: root.sync-tip;
+                                    enabled: root.can-sync;
+                                    inert: root.inert;
+                                    clicked => { root.sync(); }
+                                }
+                                if root.busy: Button {
+                                    text: "Cancel";
+                                    icon: Icons.stop;
+                                    tooltip: root.syncing ? "Stop between files; what is done stays done" : "Stop comparing";
+                                    inert: root.inert;
+                                    clicked => { root.cancel(); }
+                                }
+                            }
+                        }
+                        if root.progress > -1.5: ProgressBar {
+                            y: parent.height - 3px;
+                            width: parent.width;
+                            value: root.progress;
+                        }
+                    }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    if root.busy && root.progress-text != "": Rectangle {
+                        height: 30px;
+                        background: Theme.surface;
+                        Text {
+                            x: 14px;
+                            width: parent.width - 28px;
+                            text: root.progress-text;
+                            font-family: Type.mono;
+                            font-size: Type.small;
+                            color: Theme.ink-2;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                    }
+                    for b[i] in root.banners: BannerLine {
+                        banner: b;
+                        inert: root.inert;
+                        action => { root.banner-action(i); }
+                    }
+                    SyncTable {
+                        vertical-stretch: 1;
+                        rows: root.rows;
+                        totals: root.totals;
+                        placeholder: root.placeholder;
+                        placeholder-error: root.placeholder-error;
+                        offer-compare: root.offer-compare;
+                        cursor-index: root.cursor-index;
+                        scroll-seq: root.scroll-seq;
+                        menu-entries: root.menu-entries;
+                        inert: root.inert || root.syncing;
+                        total-picked(i) => { root.total-picked(i); }
+                        row-pressed(i, c, s) => { root.row-pressed(i, c, s); }
+                        menu-asked(i) => { root.menu-asked(i); }
+                        menu-picked(k) => { root.menu-picked(k); }
+                        list-key(t, c, s, p) => { root.list-key(t, c, s, p) }
+                        compare => { root.compare(); }
+                    }
+                }
+            }
+
+            // ---- the status line ----
+            Rectangle { height: 1px; background: Theme.line; }
+            Rectangle {
+                height: 26px;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 12px;
+                    Text { text: root.status-left; color: root.status-warn ? Theme.danger-text : Theme.ink-2; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    Text { text: root.status-right; font-family: Type.mono; color: Theme.ink-3; vertical-alignment: center; overflow: elide; max-width: 560px; }
+                }
+            }
+        }
+    }
+
+    // Toasts, newest at the bottom, above the status line; behind a dialog they stay in sight
+    // (under its scrim) and out of the Tab order (`inert`).
+    VerticalLayout {
+        x: root.width - self.width - 14px;
+        y: root.height - self.height - 40px;
+        width: 380px;
+        height: self.preferred-height;
+        spacing: 8px;
+        for t in root.toasts: Toast {
+            text: t.text;
+            kind: t.kind;
+            action: t.action;
+            inert: root.dialog-open;
+            action-clicked => { root.toast-action(t.id); }
+            dismissed => { root.toast-dismissed(t.id); }
+            copy => { root.copy-text(t.text) }
+        }
+    }
+
+    if root.pair-dialog-open: PairDialog {
+        width: root.width;
+        height: root.height;
+        top: !root.confirm-open;
+        save => { root.pair-dialog-save(); }
+        cancelled => { root.pair-dialog-cancel(); }
+        remove => { root.pair-dialog-remove(); }
+    }
+
+    if root.confirm-open: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: root.confirm-title;
+        body: root.confirm-body;
+        ok-text: root.confirm-ok;
+        danger: root.confirm-danger;
+        accepted => { root.confirm-accepted(); }
+        cancelled => { root.confirm-cancelled(); }
+        copy(t) => { root.copy-text(t) }
+    }
+
+    if root.about-open: AboutDialog {
+        width: root.width;
+        height: root.height;
+        line: root.about-line;
+        rows: root.check-rows;
+        checking: root.checking;
+        checked: root.checked;
+        check => { root.check-install(); }
+        open-site => { root.open-site(); }
+        closed => { root.about-open = false; }
+    }
+
+    TipLayer {}
+}
