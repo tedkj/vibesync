@@ -261,8 +261,16 @@ pub enum Loaded {
 }
 
 /// The state, if there is one. A file that cannot be read right now (another program holds it)
-/// is an error, never "no state": the caller says so rather than comparing without it.
+/// is an error, never "no state": the caller says so rather than comparing without it. A damaged
+/// one is kept aside (`load_with`, the window's way).
 pub fn load(path: &Path, tries: u32) -> std::io::Result<Loaded> {
+    load_with(path, tries, true)
+}
+
+/// `load`, saying whether a damaged file is kept aside (`keep_aside`: renamed to `state.broken`,
+/// as the window does) or left exactly where it is (the command line, VibeSync-cli.exe, which
+/// writes nothing of the window's: it only says the state is damaged).
+pub fn load_with(path: &Path, tries: u32, keep_aside: bool) -> std::io::Result<Loaded> {
     let mut left = tries.max(1);
     let file = loop {
         match std::fs::File::open(path) {
@@ -280,6 +288,7 @@ pub fn load(path: &Path, tries: u32) -> std::io::Result<Loaded> {
     let parsed = State::read_from(&mut std::io::BufReader::with_capacity(1 << 16, file));
     match parsed {
         Ok(s) => Ok(Loaded::Some(s)),
+        Err(why) if !keep_aside => Ok(Loaded::Damaged(unkept(&why))),
         Err(why) => {
             let keep = path.with_extension("broken");
             let _ = std::fs::remove_file(&keep);
@@ -287,6 +296,21 @@ pub fn load(path: &Path, tries: u32) -> std::io::Result<Loaded> {
             Ok(Loaded::Damaged(format!("The last-sync state could not be read ({why}); it was kept as {}. This compare is a first sync: nothing is removed.", keep.display())))
         }
     }
+}
+
+/// A state read from `rd`, which the caller opened (and capped) itself (the command line, through
+/// its guard): the state, or `Damaged` with the words for one that is left where it is. Nothing
+/// is opened, renamed or written.
+pub fn parse(rd: &mut impl BufRead) -> Loaded {
+    match State::read_from(rd) {
+        Ok(s) => Loaded::Some(s),
+        Err(why) => Loaded::Damaged(unkept(&why)),
+    }
+}
+
+/// What a damaged state left where it is is said as.
+fn unkept(why: &str) -> String {
+    format!("The last-sync state could not be read ({why}). This compare is a first sync: nothing is removed.")
 }
 
 /// Just the generation of the state on disk (0: none).

@@ -28,6 +28,136 @@ Nothing on its own. The folders you sync may be on a network share, and when you
 "Check this install" it fetches VibeSync's signed release list from getvibeware.com to compare your
 install with it.
 
+## From a script or an AI agent
+
+`VibeSync-cli.exe`, installed beside `VibeSync.exe` (by default in
+`%LOCALAPPDATA%\Programs\VibeSync`), is VibeSync for scripts and AI agents: a console program that
+answers with one JSON document on stdout (exit code 0 done, 1 not done, 2 wrong command line), so
+`$x = & VibeSync-cli.exe pairs` in PowerShell waits for it and captures the answer.
+`VibeSync-cli.exe help` describes every command, option, field and error code, so an agent that
+has never seen VibeSync can use it from that alone. Every answer says whether the command line ran
+`elevated` (it never elevates itself, and needs no admin rights for anything). `--out <file.json>`
+also writes the document to a file, on every outcome but a wrong command line; it is refused
+before any work when its name does not end in `.json`, when its folder does not exist, when it
+would land in VibeSync's own data folders, elevated also in Windows, Program Files or a Startup
+folder, or when a file is already there (unless `--overwrite`). A refusal carries a word in
+`error.state`, never advice.
+
+It never syncs (for now). It copies, replaces, moves and removes nothing in either folder of a
+pair, and writes nothing of the window's: your pairs, their last-sync states, results and locks,
+and the markers and old versions inside your folders stay as they are. Syncing, the safety stop's
+"sync anyway", adding and changing pairs, and the header's mode and compare method stay in the
+window.
+
+| Command | What it does |
+|---|---|
+| `help` | Every command, option, default, example and result field |
+| `version` | The app, its version, the contract version (2) and `elevated` |
+| `pairs [--limit 100]` | Your saved pairs: both folders exactly as saved, mode, compare method, what is left out, how long old versions are kept, the last sync's result, and whether a sync of it is under way right now; neither folder is opened |
+| `plan <pair> [--mode two-way\|mirror\|update] [--compare time\|content] [--conflicts skip\|keep-left\|keep-right\|keep-both] [--set <path>=<action>]... [--all] [--limit 1000] [--max 110s]` | The preview: what a Sync in the window would do now, row by row, with its conflicts, totals, each side's disk and free space, and the safety stop's verdict; nothing is changed |
+| `versions <pair> [--find <text>] [--limit 200] [--max 110s]` | The old versions this pair's syncs kept aside in each folder's `.vibesync\versions`, with when, how many files and how big; `--find` lists the files whose path holds a text |
+
+A pair is picked by its name or id; its two folders always come from what you saved in the
+window, never from an argument. One you saved on a network share is read there, because you saved
+it (Windows finds that server by its name as for any program, so a one-label name may go out by
+LLMNR or mDNS to the whole local network, or as a NetBIOS query). Links are never followed: inside
+your folders a link is a row left alone, as the window shows it, and a folder whose saved path
+goes through a link is not read at all. A file kept only in the cloud is never opened, so
+`--compare content` downloads nothing. `--mode` previews another mode without saving it, and such
+a plan is never `ready`. The safety stop (more than 500 files, or a quarter of a side, removed or
+replaced, or a side emptied) is judged on the plan as first proposed, before `--set` and
+`--conflicts`, and its yes stays with you in the window. A folder that is not there, or empty
+although the last sync left files in it while the plan would remove files on the other side (an
+unplugged drive whose letter now leads to another stick), is an error with no rows, never read as
+everything having been deleted there; an empty folder the plan only copies into (a new stick, an
+empty mirror target) is planned as the window plans it. While it reads, it holds nothing that
+keeps you from renaming or moving folders in your pair (a content compare reads each file in
+parts, closing it in between). Rows that
+remove a file, or replace a newer one with an older one, come first and are never cut silently.
+File names are given exactly (a name that is not valid Unicode is marked `lossy`) and never appear
+in `summary`.
+
+A real run against a test pair (its paths shortened), trimmed where it says `...`:
+
+```text
+> VibeSync-cli.exe plan Work
+{
+  "app": "vibesync",
+  "version": "0.1.0-preview",
+  "contract": 2,
+  "elevated": false,
+  "command": "plan",
+  "ok": true,
+  "result": {
+    "summary": "Work (two-way, by time): 1 to copy right (1 B), 1 to copy left (19 B), 1 of them replacing a file, 1 to remove on the right, 1 conflict left as it is. A Sync in the window would start without asking.",
+    "pair": {
+      "id": "a00000000002",
+      "name": "Work"
+    },
+    "mode": "two-way",
+    ...
+    "sides": {
+      "left": {
+        "path": "C:\\Sync\\Work\\Left",
+        "volume_serial": 2254653256,
+        "volume_label": "",
+        "file_system": "NTFS",
+        "free_bytes": 222560432128,
+        "marker": "ours",
+        "files": 4,
+        "bytes": 15
+      },
+      ...
+    },
+    ...
+    "hold": null,
+    "hold_chosen": null,
+    "ready": true,
+    "not_ready": [],
+    ...
+    "items": [
+      {
+        "path": "gone.txt",
+        "folder": false,
+        "action": "remove_right",
+        "proposed": "remove_right",
+        "chosen": false,
+        "why": "deleted_left",
+        "conflict": false,
+        "destructive": true,
+        "left": null,
+        "right": {
+          "kind": "file",
+          "size": 1,
+          "modified": "2026-11-23T14:12:40+01:00"
+        },
+        "left_alone": null,
+        "note": null
+      },
+      ...
+      {
+        "path": "Finance\\budget.xlsx",
+        "folder": false,
+        "action": "skip",
+        "proposed": "skip",
+        "chosen": false,
+        "why": "both_changed",
+        "conflict": true,
+        ...
+      }
+    ],
+    "items_total": 4,
+    "more": false,
+    "destructive_total": 1,
+    "destructive_cut": 0
+  }
+}
+```
+
+It never opens a window or a dialog, never asks for administrator rights, never changes the
+window's settings or files, never takes the lock that keeps a second sync off a pair, never starts
+a program and never checks for updates. `VibeSync.exe` itself is unchanged.
+
 ## Download
 
 Get the installer from [Releases](https://github.com/tedkj/vibesync/releases) or from

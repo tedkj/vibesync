@@ -418,14 +418,20 @@ impl Drop for Lock {
 }
 
 pub fn lock(dir: &Path) -> Result<Lock, String> {
+    try_lock(dir).map_err(|(_, why)| why)
+}
+
+/// `lock`, also saying whether it was refused because another VibeSync holds it (true) or for
+/// another reason (false), for `run::Refused` (the sentence is the same).
+pub fn try_lock(dir: &Path) -> Result<Lock, (bool, String)> {
     use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_DELETE_ON_CLOSE, OPEN_ALWAYS};
-    std::fs::create_dir_all(dir).map_err(|e| format!("Cannot use {}: {}.", dir.display(), crate::copy::describe(&e)))?;
+    std::fs::create_dir_all(dir).map_err(|e| (false, format!("Cannot use {}: {}.", dir.display(), crate::copy::describe(&e))))?;
     let w = crate::host::wide_path(&dir.join("lock"));
     let h = unsafe { CreateFileW(w.as_ptr(), GENERIC_READ | GENERIC_WRITE, 0, std::ptr::null(), OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, std::ptr::null_mut()) };
     if h == INVALID_HANDLE_VALUE {
         let e = std::io::Error::last_os_error();
-        return Err(if crate::copy::is_locked(&e) { "This pair is being synced in another VibeSync window.".into() } else { format!("Cannot lock the pair: {}.", crate::copy::describe(&e)) });
+        return Err(if crate::copy::is_locked(&e) { (true, "This pair is being synced in another VibeSync window.".into()) } else { (false, format!("Cannot lock the pair: {}.", crate::copy::describe(&e))) });
     }
     Ok(Lock(h))
 }

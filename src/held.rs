@@ -309,6 +309,12 @@ fn open_side(root: &Path) -> io::Result<File> {
 }
 
 fn walk(root: &Path, rel: &str, last: bool, make: bool) -> io::Result<Pinned> {
+    walk_with(root, rel, last, make, SHARE_RW)
+}
+
+/// `walk`, each step opened with `share` (the window's steps: `SHARE_RW`, no delete sharing, so a
+/// held folder cannot be renamed; the command line's reads: `SHARE_ALL`, holding nothing back).
+fn walk_with(root: &Path, rel: &str, last: bool, make: bool, share: u32) -> io::Result<Pinned> {
     let parts: Vec<&str> = rel.split('\\').filter(|p| !p.is_empty()).collect();
     let upto = if last { parts.len() } else { parts.len().saturating_sub(1) };
     let side = open_side(root)?;
@@ -316,11 +322,11 @@ fn walk(root: &Path, rel: &str, last: bool, make: bool) -> io::Result<Pinned> {
     let mut whole = true;
     for (k, part) in parts[..upto].iter().enumerate() {
         let dir = raw(held.last().unwrap_or(&side));
-        let f = match open_in(dir, part, HOLD, SHARE_RW, FILE_OPEN, 0, 0) {
+        let f = match open_in(dir, part, HOLD, share, FILE_OPEN, 0, 0) {
             Err(e) if make && e.kind() == io::ErrorKind::NotFound => {
                 // Made inside the folder held just above it (or the side), then held itself.
-                match open_in(dir, part, HOLD, SHARE_RW, FILE_CREATE, FILE_DIRECTORY_FILE, 0) {
-                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => open_in(dir, part, HOLD, SHARE_RW, FILE_OPEN, 0, 0)?,
+                match open_in(dir, part, HOLD, share, FILE_CREATE, FILE_DIRECTORY_FILE, 0) {
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => open_in(dir, part, HOLD, share, FILE_OPEN, 0, 0)?,
                     r => r?,
                 }
             }
@@ -354,6 +360,70 @@ pub fn pin_in(root: &Path, rel: &str) -> io::Result<Pinned> {
     }
     p.last = false;
     Ok(p)
+}
+
+/// A folder of a side, opened for reading only (VibeSync-cli.exe's): every step from the side down
+/// opened relative to the one above it, never followed, a link at any level refused, a file at
+/// `rel` refused, as [`pin_in`]; but each shared for reading, writing and deleting, so that while
+/// it is read nothing in the side is kept from being renamed, moved or deleted (the window's own
+/// compare holds nothing either). It has no method that writes, renames or removes.
+pub struct Seen {
+    side: File,
+    held: Vec<File>,
+}
+
+/// The folder `rel` of the side `root`, for reading only ([`Seen`]). A part not there is NotFound.
+pub fn look_in(root: &Path, rel: &str) -> io::Result<Seen> {
+    let p = walk_with(root, rel, true, false, SHARE_ALL)?;
+    let n = rel.split('\\').filter(|p| !p.is_empty()).count();
+    if !p.whole || p.held.len() != n || !p.held.last().map_or(Ok(true), |f| f.metadata().map(|m| m.is_dir()))? {
+        return Err(io::Error::from_raw_os_error(267)); // ERROR_DIRECTORY
+    }
+    Ok(Seen { side: p.side, held: p.held })
+}
+
+/// The file `rel` of the side `root`, opened to read it (VibeSync-cli.exe's content compare): every
+/// folder on the way and the file itself opened as [`look_in`] opens them (relative, never
+/// followed, a link refused, sharing everything), the folders let go once the file is open. A
+/// folder at `rel` is refused (ERROR_DIRECTORY).
+pub fn look_at(root: &Path, rel: &str) -> io::Result<File> {
+    let mut p = walk_with(root, rel, true, false, SHARE_ALL)?;
+    let n = rel.split('\\').filter(|p| !p.is_empty()).count();
+    if n == 0 || !p.whole || p.held.len() != n {
+        return Err(io::Error::from_raw_os_error(3));
+    }
+    let f = p.held.pop().expect("n > 0 parts held");
+    if f.metadata()?.is_dir() {
+        return Err(io::Error::from_raw_os_error(267));
+    }
+    Ok(f)
+}
+
+impl Seen {
+    fn dir(&self) -> &File {
+        self.held.last().unwrap_or(&self.side)
+    }
+
+    /// The folder's entries, listed through its handle (as [`Pinned::list`]).
+    pub fn list(&self) -> io::Result<Vec<crate::plan::Item>> {
+        list_of(self.dir())
+    }
+
+    /// The file `name` in the folder read, at most `max` bytes (larger: InvalidData), and which
+    /// file it is; a link of that name is refused, never followed (as [`Pinned::read_small`]).
+    pub fn read_small(&self, name: &str, max: u64) -> io::Result<(Vec<u8>, Ident)> {
+        use std::io::Read;
+        let f = open_in(raw(self.dir()), name, READ_DATA | READ_ATTRIBUTES, SHARE_ALL, FILE_OPEN, FILE_NON_DIRECTORY_FILE, 0)?;
+        if f.metadata()?.file_type().is_symlink() {
+            return Err(a_link(name));
+        }
+        let mut b = Vec::new();
+        (&f).take(max + 1).read_to_end(&mut b)?;
+        if b.len() as u64 > max {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "larger than a marker"));
+        }
+        Ok((b, ident(&f)?))
+    }
 }
 
 /// The last part of a side-relative path.

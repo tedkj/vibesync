@@ -134,8 +134,14 @@ pub struct Compared {
 }
 
 fn side_missing(side: Side, root: &Path) -> String {
+    side_missing_known(side, root, reachable(root))
+}
+
+/// `side_missing`, with whether the side's drive or share is there already asked (once: a share
+/// that does not answer takes the SMB timeout).
+fn side_missing_known(side: Side, root: &Path, connected: bool) -> String {
     let w = if side == Side::Left { "left" } else { "right" };
-    if reachable(root) { format!("Cannot find the {w} folder {} (moved or deleted?).", root.display()) } else { format!("{} is not connected right now (the {w} folder).", crate::scan::root_of(root).display()) }
+    if connected { format!("Cannot find the {w} folder {} (moved or deleted?).", root.display()) } else { format!("{} is not connected right now (the {w} folder).", crate::scan::root_of(root).display()) }
 }
 
 /// Make the plan for a pair. `data`: the pair's own folder (its state).
@@ -290,6 +296,31 @@ pub struct Report {
     /// The sync started (both folders there, the pair not busy elsewhere): things may have changed.
     pub started: bool,
     pub state_saved: bool,
+    /// Why it did not start, as a reason (None: it started). The window shows `message`; a caller
+    /// that acts on the reason (the command line) reads this, never the sentence.
+    pub refused: Option<Refused>,
+}
+
+/// Why a sync refused to start, nothing changed (`Report::refused`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// A side's folder is not there; `connected`: its drive or share is (the folder alone is
+    /// gone), else that is not there either.
+    SideMissing { side: Side, connected: bool },
+    /// Another VibeSync is syncing this pair (its lock is held).
+    Busy,
+    /// The pair's lock could not be taken for another reason (its folder could not be made).
+    Lock,
+    /// The pair was synced by another VibeSync since this compare (the state's generation).
+    SyncedSince,
+    /// The last-sync state could not be read.
+    StateUnreadable,
+    /// A side is not the folder the compare matched against the state (its marker).
+    NotCompared(Side),
+    /// A side's marker could not be read.
+    MarkerUnreadable(Side),
+    /// A side's marker could not be written.
+    CannotWrite(Side),
 }
 
 #[derive(Debug, PartialEq)]
@@ -303,21 +334,23 @@ enum Stop {
 pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
     let p = req.pair;
     let mut rep = Report::default();
-    let refuse = |rep: &mut Report, msg: String| {
+    let refuse = |rep: &mut Report, msg: String, why: Refused| {
         rep.outcome = Outcome::Failed;
         rep.message = msg;
+        rep.refused = Some(why);
     };
     ctl.set(|l| *l = Live { phase: Phase::Starting, ..Live::default() });
     for side in [Side::Left, Side::Right] {
         if !is_dir(p.root(side)) {
-            refuse(&mut rep, format!("{} Nothing was changed.", side_missing(side, p.root(side))));
+            let connected = reachable(p.root(side));
+            refuse(&mut rep, format!("{} Nothing was changed.", side_missing_known(side, p.root(side), connected)), Refused::SideMissing { side, connected });
             return rep;
         }
     }
-    let _lock = match pair::lock(req.data) {
+    let _lock = match pair::try_lock(req.data) {
         Ok(l) => l,
-        Err(e) => {
-            refuse(&mut rep, e);
+        Err((busy, e)) => {
+            refuse(&mut rep, e, if busy { Refused::Busy } else { Refused::Lock });
             return rep;
         }
     };
@@ -325,11 +358,11 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
     match state::gen_on_disk(&state_path) {
         Ok(g) if g == req.generation => {}
         Ok(_) => {
-            refuse(&mut rep, "This pair was synced from another VibeSync window since this compare. Compare again; nothing was changed.".into());
+            refuse(&mut rep, "This pair was synced from another VibeSync window since this compare. Compare again; nothing was changed.".into(), Refused::SyncedSince);
             return rep;
         }
         Err(e) => {
-            refuse(&mut rep, format!("Cannot read the last-sync state: {}. Nothing was changed.", describe(&e)));
+            refuse(&mut rep, format!("Cannot read the last-sync state: {}. Nothing was changed.", describe(&e)), Refused::StateUnreadable);
             return rep;
         }
     }
@@ -341,12 +374,12 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
             match pair::marker_matches(p.root(side), &p.id, side, req.generation) {
                 Ok(true) => {}
                 Ok(false) => {
-                    refuse(&mut rep, format!("The {w} folder is not the one compared (another drive?). Compare again; nothing was changed."));
+                    refuse(&mut rep, format!("The {w} folder is not the one compared (another drive?). Compare again; nothing was changed."), Refused::NotCompared(side));
                     return rep;
                 }
                 // Unknown, said as unknown (still refused: nothing is changed on a guess).
                 Err(e) => {
-                    refuse(&mut rep, format!("Cannot read the {w} folder's VibeSync marker: {}. Nothing was changed; try again.", describe(&e)));
+                    refuse(&mut rep, format!("Cannot read the {w} folder's VibeSync marker: {}. Nothing was changed; try again.", describe(&e)), Refused::MarkerUnreadable(side));
                     return rep;
                 }
             }
@@ -374,7 +407,7 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
                         left = format!(" The marker in {} was left as found: {}.", p.root(*s).display(), describe(&e));
                     }
                 }
-                refuse(&mut rep, format!("Cannot write to {}: {}. Nothing was changed.{left}", p.root(side).display(), describe(&e)));
+                refuse(&mut rep, format!("Cannot write to {}: {}. Nothing was changed.{left}", p.root(side).display(), describe(&e)), Refused::CannotWrite(side));
                 return rep;
             }
         }

@@ -5,6 +5,9 @@
 //! `controller` owns every decision of the window; `ui/*.slint` only lays out.
 
 pub mod check;
+pub mod cli;
+pub mod cli_core;
+pub mod cli_guard;
 pub mod controller;
 pub mod copy;
 pub mod dialogs;
@@ -23,6 +26,7 @@ pub mod text;
 pub mod time;
 pub mod trust;
 pub mod versions;
+
 
 use serde::{Deserialize, Serialize};
 use slint::ComponentHandle;
