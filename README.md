@@ -52,39 +52,53 @@ right before its step. The result is exactly what the window's Sync would have l
 files, the same last-sync state and markers, the same old versions, so the window carries on from
 a sync made here and the reverse. Every file a sync replaces or removes goes to that folder's
 `.vibesync\versions` first; that is the only undo there is (`versions` lists them; bring a file
-back with Explorer). The safety stop's "sync anyway", a pair's mode, adding and changing pairs,
-syncing a folder on a network share, and a folder that is not the one this pair last synced
-(another drive, an older copy) stay with you, in the window.
+back with Explorer). Whatever you can do in the window, an agent can ask for the same way: `plan
+--sync-anyway` is the window's "Sync anyway", `edit-pair --mode` its mode menu, `add-pair`,
+`edit-pair` and `remove-pair` its pair dialog, a folder on your NAS (a share or a mapped drive you
+saved in a pair) syncs here as it does there, and a folder that is not the one this pair last
+synced (another drive, an older copy, a restore) is synced as the window syncs it: a two-way pair
+as a first sync, which removes nothing; a mirror as planned, removals on the right included, and
+the plan's note `marker_missing_one_way` says how many.
 
 | Command | What it does |
 |---|---|
 | `help` | Every command, option, default, example and result field |
 | `version` | The app, its version, the contract version (2) and `elevated` |
 | `pairs [--limit 100]` | Your saved pairs: both folders exactly as saved, mode, compare method, what is left out, how long old versions are kept, the last sync's result, and whether a sync of it is under way right now; neither folder is opened |
-| `plan <pair> [--mode two-way\|mirror\|update] [--compare time\|content] [--conflicts skip\|keep-left\|keep-right\|keep-both] [--set <path>=<action>]... [--all] [--limit 1000] [--max 110s]` | The preview: what a sync would do now, row by row, with its conflicts, totals, each side's disk and free space, and the safety stop's verdict; nothing in either folder is changed; a ready plan gets a `plan_id` (kept 30 days) |
+| `add-pair <left> <right> [--name] [--mode] [--compare] [--exclude <pattern>]... [--include <pattern>]... [--developer] [--keep-days 7\|30\|90\|0] [--compare-on-open on\|off]` | A new pair, as the window's New pair dialog saves it, with the dialog's own checks (the folders there, not one inside the other, no other pair of that name or those folders) |
+| `edit-pair <pair> [--name] [--left] [--right] [--mode] [--compare] [--exclude ...] [--include ...] [--developer] [--keep-days] [--compare-on-open]` | Changes what is given, as the pair settings and the header's menus do; other folders make the next sync a first sync |
+| `remove-pair <pair>` | Removes the pair, as the window's Remove does: both folders and their old versions stay exactly as they are |
+| `plan <pair> [--mode two-way\|mirror\|update] [--compare time\|content] [--conflicts skip\|keep-left\|keep-right\|keep-both] [--set <path>=<action>]... [--sync-anyway] [--entries 2000000] [--all] [--limit 1000] [--max 110s]` | The preview: what a sync would do now, row by row, with its conflicts, totals, each side's disk and free space, and the safety stop's verdict; nothing in either folder is changed; a ready plan gets a `plan_id` (kept 30 days) |
 | `apply <plan_id> [--max 110s] [--limit 200]` | The plan, once, by the window's own sync, after it is planned again and found the same row for row: what was copied, removed (kept as old versions) and moved, every row that was not done and why, and where the old versions went |
-| `start apply <plan_id> [--max 24h]`, `status <run>`, `stop <run>`, `runs` | The same in the background for a big pair: `status` gives the counts and the file being worked on, `stop` stops it between two files as the window's Cancel does |
+| `start plan <pair> [...] [--max 24h]`, `start apply <plan_id> [--max 24h]`, `status <run>`, `stop <run>`, `runs` | The same in the background for a big pair or a long content compare: `status` gives the entries listed or the counts and the file being worked on, and a finished plan's `plan_id` and rows; `stop` stops a sync between two files as the window's Cancel does |
 | `history [--pair <pair>] [--limit 20]` | The applies of the last 30 days: when, how they went, what they changed; one whose process was killed is settled here by what the pair's state and markers say now |
 | `versions <pair> [--find <text>] [--limit 200] [--max 110s]` | The old versions this pair's syncs kept aside in each folder's `.vibesync\versions`, with when, how many files and how big; `--find` lists the files whose path holds a text |
 
-A pair is picked by its name or id; its two folders always come from what you saved in the
-window, never from an argument. `plan` and `versions` read one you saved on a network share there,
-because you saved it (Windows finds that server by its name as for any program, so a one-label
-name may go out by LLMNR or mDNS to the whole local network, or as a NetBIOS query); `apply` syncs
-folders on this PC's own disks only. Links are never followed: inside your folders a link is a row
+A pair is picked by its name or id; its two folders always come from what you saved (in the
+window or with `add-pair`/`edit-pair`), never from a plan or record file. `plan`, `apply` and
+`versions` open one you saved on a network share or a mapped drive there, because you saved it
+(Windows finds that server by its name as for any program, so a one-label name may go out by LLMNR
+or mDNS to the whole local network, or as a NetBIOS query); `add-pair` and `edit-pair` take a share
+on a server one of your pairs already names or one you mapped a drive letter to. A share's server
+resolves the path itself, so a link the server follows without saying so (a Samba share with
+"wide links") is not seen, by the window either. Links are never followed: inside your folders a link is a row
 left alone, as the window shows it, never written through or removed as a folder, and a folder
 whose saved path goes through a link is not read at all. While `apply` syncs, each folder of the
-pair is held from its drive down, so it cannot be renamed or swapped for a link meanwhile; it
+pair is held from its drive down (on a share: every folder from the share down, proved the same
+folder by its file id where the server gives one), so it cannot be renamed or swapped for a link meanwhile; it
 takes the window's own per-pair lock for the length of the sync, so the window and the command
 line never sync one pair at once. A sync killed halfway needs no repair: the next `plan` shows
 what is left (a two-way pair's next sync is then a first sync, which removes nothing) and the next
 `apply` or the window finishes it. A file kept only in the cloud is never opened, so
 `--compare content` downloads nothing, and a content plan is applied without reading the files
 again (its verdicts hold only while every file's size, time and id are the plan's). `--mode`
-previews another mode without saving it, and such a plan is never `ready`. The safety stop (more
-than 500 files, or a quarter of a side, removed or replaced, or a side emptied) is judged on the
-plan as first proposed, before `--set` and `--conflicts`; a plan it holds gets no `plan_id`, no
-option answers it, and its yes stays with you in the window. A folder that is not there, or empty
+previews another mode without saving it, and such a plan is never `ready` (`edit-pair --mode`
+saves one). The safety stop (more than 500 files, or a quarter of a side, removed or replaced, or a
+side emptied) is judged on the plan as first proposed, before `--set` and `--conflicts`; a plan it
+holds gets no `plan_id` unless you pass `--sync-anyway` (the window's "Sync anyway": look at the
+preview first, is it the right drive?), and then `apply` refuses if the plan made again holds at
+more than the numbers you passed. `--entries` raises the 2 000 000-entry bound a plan stops at (up
+to 20 000 000). A folder that is not there, or empty
 although the last sync left files in it while the plan would remove files on the other side (an
 unplugged drive whose letter now leads to another stick), is an error with no rows, never read as
 everything having been deleted there; an empty folder the plan only copies into (a new stick, an
@@ -197,9 +211,13 @@ them), trimmed where it says `...`:
 ```
 
 It never opens a window or a dialog, never asks for administrator rights, never changes the
-window's settings or your list of pairs, takes the window's per-pair lock only while its own
-`apply` syncs, never starts a program other than its own background copy (`start apply`) and never
-checks for updates. `VibeSync.exe` itself is unchanged.
+window's settings (your list of pairs only with `add-pair`, `edit-pair` and `remove-pair`, landed
+on the list as it is on disk, as the window's own save does). A VibeSync window that is open keeps
+its own copy of each pair: the next time you change a pair there, it writes its whole copy of that
+pair back, undoing a change made here or bringing back a pair removed here, so close or reopen the
+window first. It takes the window's per-pair lock only while its own `apply` syncs, never
+starts a program other than its own background copy (`start plan`, `start apply`) and never checks
+for updates. `VibeSync.exe` itself is unchanged.
 
 ## Download
 

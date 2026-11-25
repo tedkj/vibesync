@@ -399,6 +399,77 @@ pub fn look_at(root: &Path, rel: &str) -> io::Result<File> {
     Ok(f)
 }
 
+/// VibeSync-cli.exe's hold on a side on a network share or a mapped drive, for one apply (the
+/// window holds a step's folders only while that step runs): every folder from the share's (or the
+/// drive's) root down to the side opened as [`pin_in`] opens them (each relative to the one above
+/// it, never followed, a link at any level refused) and held without delete sharing until it
+/// drops, so the server keeps the side and every folder on the way from being renamed, moved or
+/// removed meanwhile; with `store`, the side's `.vibesync` made where missing (as a step makes a
+/// folder, inside the held side), hidden as the engine makes it, and held the same way. It has no
+/// method that writes; [`Kept::unmake`] takes away a `.vibesync` it made while it is empty (the
+/// sync did not start), opened again by the held side's handle: a server without file ids too.
+pub struct Kept {
+    chain: Pinned,
+    store: Option<File>,
+    /// `.vibesync` was made by this hold: its identity (a zero one where the server gives none).
+    made: Option<Ident>,
+}
+
+/// The side `root\rel` held for an apply ([`Kept`]); `root` is the share's or the drive's root.
+/// A part not there is NotFound; a link where `.vibesync` goes is refused ([`refused`]), a file
+/// there is AlreadyExists.
+pub fn keep(root: &Path, rel: &str, store: bool) -> io::Result<Kept> {
+    let chain = pin_in(root, rel)?;
+    let (mut held, mut made) = (None, None);
+    if store {
+        let (f, new) = chain.make_dir(crate::plan::STORE_DIR)?;
+        if new {
+            chain.hide(crate::plan::STORE_DIR);
+            made = Some(ident(&f).unwrap_or(Ident { volume: 0, file: [0; 16] }));
+        }
+        held = Some(f);
+    }
+    Ok(Kept { chain, store: held, made })
+}
+
+impl Kept {
+    /// The side's own folder, held.
+    pub fn folder(&self) -> io::Result<&File> {
+        self.chain.dir_file()
+    }
+
+    /// The side's `.vibesync`, held (with `store`).
+    pub fn store(&self) -> Option<&File> {
+        self.store.as_ref()
+    }
+
+    /// `.vibesync` was made by this hold.
+    pub fn made(&self) -> bool {
+        self.made.is_some()
+    }
+
+    /// The `.vibesync` this hold made, removed again while it is empty (a folder with anything in
+    /// it is refused by Windows and stays): its hold let go, then opened again by the held side's
+    /// handle as itself (a link there is refused); where both identities are known they must be
+    /// one, and a server that gives no file id has the folder taken as the one made (the side
+    /// stays held, so nothing can be swapped in above it).
+    pub fn unmake(&mut self) {
+        let Some(made) = self.made.take() else { return };
+        self.store = None;
+        let Ok(dir) = self.chain.dir() else { return };
+        let Ok(f) = open_in(dir, crate::plan::STORE_DIR, DELETE | READ_ATTRIBUTES, SHARE_ALL, FILE_OPEN, FILE_DIRECTORY_FILE, 0) else { return };
+        let real = f.metadata().is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink());
+        let known = |i: &Ident| i.file != [0; 16];
+        let same = match ident(&f) {
+            Ok(now) if known(&now) && known(&made) => now.same(&made),
+            _ => true,
+        };
+        if real && same {
+            let _ = dispose(&f);
+        }
+    }
+}
+
 impl Seen {
     fn dir(&self) -> &File {
         self.held.last().unwrap_or(&self.side)
