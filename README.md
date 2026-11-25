@@ -43,30 +43,48 @@ would land in VibeSync's own data folders, elevated also in Windows, Program Fil
 folder, or when a file is already there (unless `--overwrite`). A refusal carries a word in
 `error.state`, never advice.
 
-It never syncs (for now). It copies, replaces, moves and removes nothing in either folder of a
-pair, and writes nothing of the window's: your pairs, their last-sync states, results and locks,
-and the markers and old versions inside your folders stay as they are. Syncing, the safety stop's
-"sync anyway", adding and changing pairs, and the header's mode and compare method stay in the
-window.
+It syncs only one way: `plan` shows what a sync would do and, when it is ready, saves it under a
+`plan_id`; `apply <plan_id>` carries it out once, by the window's own sync. Before it changes
+anything, `apply` plans again and goes on only when the new plan is the saved one row for row
+(every file's path, action, reason, size, modified time and file id on both sides); otherwise it
+answers `changed` with the rows that differ and changes nothing. Each row is checked once more
+right before its step. The result is exactly what the window's Sync would have left: the same
+files, the same last-sync state and markers, the same old versions, so the window carries on from
+a sync made here and the reverse. Every file a sync replaces or removes goes to that folder's
+`.vibesync\versions` first; that is the only undo there is (`versions` lists them; bring a file
+back with Explorer). The safety stop's "sync anyway", a pair's mode, adding and changing pairs,
+syncing a folder on a network share, and a folder that is not the one this pair last synced
+(another drive, an older copy) stay with you, in the window.
 
 | Command | What it does |
 |---|---|
 | `help` | Every command, option, default, example and result field |
 | `version` | The app, its version, the contract version (2) and `elevated` |
 | `pairs [--limit 100]` | Your saved pairs: both folders exactly as saved, mode, compare method, what is left out, how long old versions are kept, the last sync's result, and whether a sync of it is under way right now; neither folder is opened |
-| `plan <pair> [--mode two-way\|mirror\|update] [--compare time\|content] [--conflicts skip\|keep-left\|keep-right\|keep-both] [--set <path>=<action>]... [--all] [--limit 1000] [--max 110s]` | The preview: what a Sync in the window would do now, row by row, with its conflicts, totals, each side's disk and free space, and the safety stop's verdict; nothing is changed |
+| `plan <pair> [--mode two-way\|mirror\|update] [--compare time\|content] [--conflicts skip\|keep-left\|keep-right\|keep-both] [--set <path>=<action>]... [--all] [--limit 1000] [--max 110s]` | The preview: what a sync would do now, row by row, with its conflicts, totals, each side's disk and free space, and the safety stop's verdict; nothing in either folder is changed; a ready plan gets a `plan_id` (kept 30 days) |
+| `apply <plan_id> [--max 110s] [--limit 200]` | The plan, once, by the window's own sync, after it is planned again and found the same row for row: what was copied, removed (kept as old versions) and moved, every row that was not done and why, and where the old versions went |
+| `start apply <plan_id> [--max 24h]`, `status <run>`, `stop <run>`, `runs` | The same in the background for a big pair: `status` gives the counts and the file being worked on, `stop` stops it between two files as the window's Cancel does |
+| `history [--pair <pair>] [--limit 20]` | The applies of the last 30 days: when, how they went, what they changed; one whose process was killed is settled here by what the pair's state and markers say now |
 | `versions <pair> [--find <text>] [--limit 200] [--max 110s]` | The old versions this pair's syncs kept aside in each folder's `.vibesync\versions`, with when, how many files and how big; `--find` lists the files whose path holds a text |
 
 A pair is picked by its name or id; its two folders always come from what you saved in the
-window, never from an argument. One you saved on a network share is read there, because you saved
-it (Windows finds that server by its name as for any program, so a one-label name may go out by
-LLMNR or mDNS to the whole local network, or as a NetBIOS query). Links are never followed: inside
-your folders a link is a row left alone, as the window shows it, and a folder whose saved path
-goes through a link is not read at all. A file kept only in the cloud is never opened, so
-`--compare content` downloads nothing. `--mode` previews another mode without saving it, and such
-a plan is never `ready`. The safety stop (more than 500 files, or a quarter of a side, removed or
-replaced, or a side emptied) is judged on the plan as first proposed, before `--set` and
-`--conflicts`, and its yes stays with you in the window. A folder that is not there, or empty
+window, never from an argument. `plan` and `versions` read one you saved on a network share there,
+because you saved it (Windows finds that server by its name as for any program, so a one-label
+name may go out by LLMNR or mDNS to the whole local network, or as a NetBIOS query); `apply` syncs
+folders on this PC's own disks only. Links are never followed: inside your folders a link is a row
+left alone, as the window shows it, never written through or removed as a folder, and a folder
+whose saved path goes through a link is not read at all. While `apply` syncs, each folder of the
+pair is held from its drive down, so it cannot be renamed or swapped for a link meanwhile; it
+takes the window's own per-pair lock for the length of the sync, so the window and the command
+line never sync one pair at once. A sync killed halfway needs no repair: the next `plan` shows
+what is left (a two-way pair's next sync is then a first sync, which removes nothing) and the next
+`apply` or the window finishes it. A file kept only in the cloud is never opened, so
+`--compare content` downloads nothing, and a content plan is applied without reading the files
+again (its verdicts hold only while every file's size, time and id are the plan's). `--mode`
+previews another mode without saving it, and such a plan is never `ready`. The safety stop (more
+than 500 files, or a quarter of a side, removed or replaced, or a side emptied) is judged on the
+plan as first proposed, before `--set` and `--conflicts`; a plan it holds gets no `plan_id`, no
+option answers it, and its yes stays with you in the window. A folder that is not there, or empty
 although the last sync left files in it while the plan would remove files on the other side (an
 unplugged drive whose letter now leads to another stick), is an error with no rows, never read as
 everything having been deleted there; an empty folder the plan only copies into (a new stick, an
@@ -77,7 +95,8 @@ remove a file, or replace a newer one with an older one, come first and are neve
 File names are given exactly (a name that is not valid Unicode is marked `lossy`) and never appear
 in `summary`.
 
-A real run against a test pair (its paths shortened), trimmed where it says `...`:
+A plan and its apply against a test pair (paths shortened, ids and numbers as such runs give
+them), trimmed where it says `...`:
 
 ```text
 > VibeSync-cli.exe plan Work
@@ -89,7 +108,9 @@ A real run against a test pair (its paths shortened), trimmed where it says `...
   "command": "plan",
   "ok": true,
   "result": {
-    "summary": "Work (two-way, by time): 1 to copy right (1 B), 1 to copy left (19 B), 1 of them replacing a file, 1 to remove on the right, 1 conflict left as it is. A Sync in the window would start without asking.",
+    "summary": "Work (two-way, by time): 1 to copy right (1 B), 1 to copy left (19 B), 1 of them replacing a file, 1 to remove on the right, 1 conflict left as it is. Ready: apply takes its plan_id and carries it out.",
+    "plan_id": "001795600862957-06636",
+    "expires": "2026-12-25T11:01:02+01:00",
     "pair": {
       "id": "a00000000002",
       "name": "Work"
@@ -152,11 +173,33 @@ A real run against a test pair (its paths shortened), trimmed where it says `...
     "destructive_cut": 0
   }
 }
+
+> VibeSync-cli.exe apply 001795600862957-06636
+{
+  ...
+  "command": "apply",
+  "ok": true,
+  "result": {
+    "summary": "Work (two-way): 1 copied right, 1 copied left, 1 removed, 0 moved. Every file it replaced or removed was kept as an old version first.",
+    "plan": "001795600862957-06636",
+    ...
+    "outcome": "ok",
+    "counts": { "copied_right": 1, "copied_left": 1, "removed_left": 0, "removed_right": 1, "moved": 0, "folders_made": 0, "folders_removed": 0, "bytes": 20 },
+    "rows": { "done": 3, "failed": 0, "changed": 0, "left_alone": 0, "not_reached": 0 },
+    "items": [],
+    ...
+    "versions": [ { "side": "right", "folder": "C:\\Sync\\Work\\Right\\.vibesync\\versions\\2026-11-25_110103" } ],
+    "state_saved": true,
+    "stopped": null,
+    ...
+  }
+}
 ```
 
 It never opens a window or a dialog, never asks for administrator rights, never changes the
-window's settings or files, never takes the lock that keeps a second sync off a pair, never starts
-a program and never checks for updates. `VibeSync.exe` itself is unchanged.
+window's settings or your list of pairs, takes the window's per-pair lock only while its own
+`apply` syncs, never starts a program other than its own background copy (`start apply`) and never
+checks for updates. `VibeSync.exe` itself is unchanged.
 
 ## Download
 

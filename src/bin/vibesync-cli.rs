@@ -1,7 +1,7 @@
 // VibeSync-cli.exe: VibeSync's command line for scripts and AI agents (src/cli.rs). A console
 // program beside the window's exe, so every shell waits for it and reads its stdout; it never
-// makes a window, never syncs (nothing in either folder of a pair is copied, replaced, moved or
-// removed), and never changes the window's settings or its files.
+// makes a window, syncs a saved pair only by `apply <plan id>` through the window's own sync, and
+// never changes the window's settings or its list of pairs.
 
 fn main() {
     // DLL hardening, first of all, as in the window's exe (VibeLink LINK-1): every DLL loaded from

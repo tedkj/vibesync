@@ -55,6 +55,11 @@ pub struct Live {
 /// Test hooks: called before each step (with its path), and from inside a copy's progress.
 pub type Hook = Box<dyn Fn(&str) + Send + Sync>;
 
+/// Asked right before a step acts (with its path): true goes on; false leaves THIS step as
+/// "changed since the compare" and goes on with the next. The window sets none (VibeSync-cli.exe
+/// checks a row's file ids and the sides' own folders there).
+pub type StepCheck = Box<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// Shared between the work and the app: cancel, and the live numbers.
 #[derive(Default)]
 pub struct Control {
@@ -62,6 +67,12 @@ pub struct Control {
     pub live: Mutex<Live>,
     pub before_step: Option<Hook>,
     pub during_copy: Option<Hook>,
+    /// See `StepCheck`; None (the window): every step goes on as before.
+    pub check_step: Option<StepCheck>,
+    /// Set (by whoever holds the Control) when the sync's sides can no longer be trusted to be the
+    /// folders it began with: the state is then not saved and no marker stamped (the next compare
+    /// is a first sync). Never set by the window.
+    pub no_state: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Control {
@@ -485,8 +496,11 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
         }
     }
     left_alone(&mut rep, &left);
-    // The state goes in whatever happened: it holds what was done (and only that).
-    match state::save(&state_path, &st) {
+    // The state goes in whatever happened: it holds what was done (and only that). Unless the
+    // holder of the Control said the sides cannot be trusted (`no_state`; never the window): then
+    // nothing is saved or stamped and the zeroed markers make the next compare a first sync.
+    let saved = if ctl.no_state.load(Ordering::Relaxed) { Err(std::io::Error::other("a folder of the pair was not the one this sync began with")) } else { state::save(&state_path, &st) };
+    match saved {
         Ok(()) => {
             rep.state_saved = true;
             // The sides this sync zeroed now match this state (and only this one), if they are
@@ -590,7 +604,9 @@ fn same_now(md: &std::fs::Metadata, want: &Ent) -> bool {
     }
 }
 
-const CHANGED: &str = "changed since the compare; compare again";
+/// A step left alone because what it touches is no longer as compared (pub: VibeSync-cli.exe tells
+/// such a row, `changed`, from one left alone for another reason without matching other words).
+pub const CHANGED: &str = "changed since the compare; compare again";
 
 /// A folder copied whole that left things inside alone says so (its preview did not count them).
 fn left_inside(n: u64) -> Option<String> {
@@ -718,11 +734,14 @@ impl Exec<'_> {
         }
     }
 
-    fn hook(&self, rel: &str) {
+    /// Before a step: the live path, the test hook, then the step check (`Control::check_step`):
+    /// whether this step may act (always, for the window).
+    fn hook(&self, rel: &str) -> bool {
         self.ctl.set(|l| l.current = rel.to_string());
         if let Some(h) = &self.ctl.before_step {
             h(rel);
         }
+        self.ctl.check_step.as_ref().is_none_or(|c| c(rel))
     }
 
     /// Phase one: everything but removals, in tree order.
@@ -737,7 +756,14 @@ impl Exec<'_> {
             return;
         }
         let mut rel = self.plan().rel(i);
-        self.hook(&rel);
+        if !self.hook(&rel) {
+            return self.changed(i, &rel);
+        }
+        // Stopped while its hook ran: this step is not taken (never in the window, whose hook does
+        // not cancel; a cancel there lands between steps as before).
+        if self.stopped() {
+            return;
+        }
         if let Some(side) = row.case_fix {
             if !self.case_fix(i, &rel, side) {
                 return;
@@ -1048,8 +1074,20 @@ impl Exec<'_> {
                         if self.stopped() {
                             return None;
                         }
-                        self.hook(&path);
+                        let go = self.hook(&path);
+                        if self.stopped() {
+                            return None;
+                        }
                         tried += 1;
+                        if !go {
+                            // The step check said no for this file: left as it is, said as changed.
+                            failed += 1;
+                            if first.is_empty() {
+                                first = CHANGED.into();
+                            }
+                            self.rep.failures.push((path.clone(), CHANGED.into()));
+                            continue;
+                        }
                         match self.put(i, &path, &path, from, None) {
                             Ok(Some(_)) => {
                                 self.rep.bytes += it.size;
@@ -1291,7 +1329,12 @@ impl Exec<'_> {
             return;
         }
         let rel = self.plan().rel(i);
-        self.hook(&rel);
+        if !self.hook(&rel) {
+            return self.changed(i, &rel);
+        }
+        if self.stopped() {
+            return;
+        }
         if row.dir {
             // Everything inside went first (or is listed as staying): only an empty folder, or one
             // holding nothing but what is never synced, goes.

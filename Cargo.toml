@@ -18,8 +18,9 @@ name = "vibesync"
 path = "src/main.rs"
 
 # VibeSync-cli.exe, the command line for scripts and AI agents: a console program beside the
-# window's exe that reads the saved pairs, previews what a sync would do and lists the old
-# versions, and never syncs (src/cli.rs). tests/pe.rs checks it is the one other bin.
+# window's exe that reads the saved pairs, previews what a sync would do, carries out a ready
+# preview once by the window's own sync and lists the old versions (src/cli.rs). tests/pe.rs
+# checks it is the one other bin.
 [[bin]]
 name = "vibesync-cli"
 path = "src/bin/vibesync-cli.rs"
@@ -77,6 +78,8 @@ windows-sys = { version = "0.61", features = [
     # logon session's connections (NetUseEnum, local, no packet), and the elevation of its token.
     "Win32_NetworkManagement_NetManagement",
     "Win32_System_Threading",
+    # The shared run module (src/cli_runs.rs): background applies (start apply).
+    "Win32_Globalization",
 ] }
 
 [build-dependencies]
