@@ -64,7 +64,7 @@ the plan's note `marker_missing_one_way` says how many.
 |---|---|
 | `help` | Every command, option, default, example and result field |
 | `version` | The app, its version, the contract version (2) and `elevated` |
-| `pairs [--limit 100]` | Your saved pairs: both folders exactly as saved, mode, compare method, what is left out, how long old versions are kept, the last sync's result, and whether a sync of it is under way right now; neither folder is opened |
+| `pairs [--limit 100]` | Your saved pairs: both folders exactly as saved, mode, compare method, what is left out, how long old versions are kept, the last sync's result, and whether a sync of it is under way right now (a lock file a power cut left behind reads as one until the window syncs that pair once); neither folder is opened |
 | `add-pair <left> <right> [--name] [--mode] [--compare] [--exclude <pattern>]... [--include <pattern>]... [--developer] [--keep-days 7\|30\|90\|0] [--compare-on-open on\|off]` | A new pair, as the window's New pair dialog saves it, with the dialog's own checks (the folders there, not one inside the other, no other pair of that name or those folders) |
 | `edit-pair <pair> [--name] [--left] [--right] [--mode] [--compare] [--exclude ...] [--include ...] [--developer] [--keep-days] [--compare-on-open]` | Changes what is given, as the pair settings and the header's menus do; other folders make the next sync a first sync |
 | `remove-pair <pair>` | Removes the pair, as the window's Remove does: both folders and their old versions stay exactly as they are |

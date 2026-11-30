@@ -70,7 +70,7 @@
 #![allow(clippy::result_large_err)]
 
 use crate::cli_core::{self as core, Arg, Call, Cmd, Def, Failure, J, Opt, Outcome, Type, Usage};
-use crate::cli_guard::{self as guard, AtError, Checked, Places, Probe, Protected, ReadRefusal};
+use crate::cli_guard::{self as guard, AtError, Checked, Places, Probe, ReadRefusal};
 use crate::cli_runs;
 use crate::exclude::{Exclusions, fold};
 use crate::pair::{self, Pair};
@@ -213,7 +213,7 @@ const PAIRS: Cmd = Cmd {
     purpose: "The pairs saved in the VibeSync window: each one's two folders exactly as saved, how it syncs, what it leaves out, its last sync's result and whether it is syncing right now. Neither folder of any pair is opened.",
     options: &[core::limit(1, 1000, 100, "How many pairs are listed.")],
     examples: &["pairs", "pairs --limit 10 --out pairs.json"],
-    result: "summary (counts only, never a name or a path), settings (pairs.json read, missing, damaged or unreadable: missing, damaged and unreadable all list no pair), pairs [ { id, name, usable (false: the window gives it an id of its own when it next saves it; plan and versions do not take it), unusable (unusable_values, null when usable), left { path (exactly as saved), share (a \\\\server\\share path), path_state (path_state_values: ok, or the path rule's word for a saved path that is never opened) }, right { the same }, mode (mode_values), compare (compare_values), exclusions [ the names and patterns left out, as saved ], keep_days (how long old versions are kept, 0: always), compare_on_open, busy (a sync of this pair is under way in a VibeSync window right now), last { when, outcome (outcome_values), line (the window's own result line) } (null when there is none), last_state (last_state_values) } ], pairs_total, more.",
+    result: "summary (counts only, never a name or a path), settings (pairs.json read, missing, damaged or unreadable: missing, damaged and unreadable all list no pair), pairs [ { id, name, usable (false: the window gives it an id of its own when it next saves it; plan and versions do not take it), unusable (unusable_values, null when usable), left { path (exactly as saved), share (a \\\\server\\share path), path_state (path_state_values: ok, or the path rule's word for a saved path that is never opened) }, right { the same }, mode (mode_values), compare (compare_values), exclusions [ the names and patterns left out, as saved ], keep_days (how long old versions are kept, 0: always), compare_on_open, busy (a sync of this pair is under way in a VibeSync window right now; a lock file a power cut left behind reads as one until the window syncs that pair once), last { when, outcome (outcome_values), line (the window's own result line) } (null when there is none), last_state (last_state_values) } ], pairs_total, more.",
     values: &[("settings", SETTINGS_VALUES), ("unusable", UNUSABLE_VALUES), ("path_state", PATH_STATE_VALUES), ("mode", MODE_WORDS), ("compare", COMPARE_WORDS), ("outcome", OUTCOME_VALUES), ("last_state", LAST_STATE_VALUES)],
     ..Cmd::EMPTY
 };
@@ -236,13 +236,13 @@ const PLAN: Cmd = Cmd {
         Opt::value("--conflicts", Type::Words(CONFLICT_WORDS), Def::None, "What every conflict gets, where the row can take it: skip (as proposed), keep-left (the left's goes right), keep-right (the right's goes left), keep-both (the older one renamed name (conflict YYYY-MM-DD).ext, both kept). A conflict that cannot take it (a deletion against a change) stays skipped, said per row (conflict_rule not_taken). --set wins over it."),
         Opt { name: "--set", kind: core::Kind::Repeat(1000), ty: Type::Text("path=action"), default: Def::None, meaning: "A row's action, as the window's row menu sets it: the row's path relative to the pair (as items gives it, \\ between names; never a full path, never . or ..; a leading .\\ is dropped, for a name that starts with -), =, and one of copy_right, copy_left, remove_left, remove_right, move_right, move_left, keep_both or skip. A folder's action goes to everything inside it that can take it. The path must be a row of this plan; the action one the row can take (else a usage error, the ones it can take in detail). Split at the last =. Repeats, up to 1000 times." },
         Opt::flag("--sync-anyway", "Pass the safety stop, as the window's Sync anyway does after the person has looked: the plan is ready although it holds, and the numbers it holds at (removed and replaced on each side) are bound in the plan; apply refuses (safety_stop) if the plan made again holds at more on either side. Without it a plan the safety stop holds is never ready."),
-        Opt::value("--entries", Type::Number { min: 1000, max: ENTRIES_MAX }, Def::Num(ENTRIES_CAP), "The most entries both folders together may hold before the preview stops (partial, too_many), up to 20 000 000: a bound on the memory one plan takes. apply plans again with the same bound."),
+        Opt::value("--entries", Type::Number { min: 1000, max: ENTRIES_MAX }, Def::Num(ENTRIES_CAP), "The most entries both folders together may hold before the preview stops (partial, too_many), up to 20 000 000: a bound on the memory one plan takes. apply plans again with the same bound. The pair's last-sync state is read up to as many records (2 000 000 at least), some 200 bytes of memory each."),
         Opt::flag("--all", "List the rows that are the same on both sides too (the window's \"Same\" filter)."),
         core::limit(1, 10_000, 1000, "How many rows are listed. Rows that remove or replace a newer file with an older one come first, and when the limit cuts some of them the result says how many."),
         PLAN_MAX,
     ],
     examples: &["plan Photos", "plan Photos --mode mirror", "plan Work --conflicts keep-left --set \"Finance\\budget.xlsx=copy_right\"", "plan Photos --sync-anyway", "plan 3fa0b6c2d4e1 --compare content --max 5m --out plan.json"],
-    result: "summary (counts, sizes and the pair's name only, never a file name), plan_id (the id apply takes; null when the plan is not ready: nothing is saved then), expires (when apply stops taking it, 30 days on; null with no plan_id), pair { id, name }, mode (mode_values; as given with --mode, else the pair's), mode_saved (the pair's own), compare (compare_values), compare_saved, first_sync (two-way only: no usable last-sync state, so nothing is removed unless chosen), notes [ { code (note_values), side (left or right, for not_as_last_synced and marker_missing_one_way), text (the window's own words; marker_missing_one_way's are VibeSync-cli.exe's, counts only) } ], sides { left { path (as checked and opened: the saved path made absolute), volume_serial, volume_label, file_system, free_bytes, marker (marker_values: this pair's VibeSync marker in the side: ours as the last sync left it, interrupted when a sync of this pair began and did not finish (the next sync is a first sync: nothing removed), older from another sync, no_state when the pair has no usable last-sync state to match it to, not_used for a one-way pair's left side, which carries none), files, bytes }, right { the same } }, totals { to_right, to_right_bytes, to_left, to_left_bytes, remove_left, remove_right, replace_left, replace_right, moves, keep_both, conflicts, same, skipped } (with the choices made), hold { left { removed, replaced } | null, right { ... } | null } (the safety stop, judged on the plan as first proposed, before --set and --conflicts; null when it does not hold), hold_chosen (the same with the choices made; null without choices or when it does not hold), sync_anyway (--sync-anyway given: a hold does not keep the plan from being ready), ready (true when apply would carry it out: something to do, no hold unless --sync-anyway, the pair's own mode, room on each side), not_ready [ not_ready_values: safety_stop (the safety stop holds and --sync-anyway was not given), mode_not_saved, nothing_to_do, no_space (a side has fewer free bytes than the plan copies there), too_big (a content compare of more than 2 000 000 files, whose verdicts are not kept, or a plan file larger than apply reads, 768 MiB: nothing saved), versions_blocked (a link or a file at .vibesync or its versions in a side the sync writes: the engine puts no marker or old version there) ], choices { conflicts (the rule given, or null), conflicts_taken, conflicts_not_taken, set (how many --set), sync_anyway }, items [ { path (relative to the pair, exactly; lossy true beside it when a name is not valid Unicode), folder, action (action_values: what will happen), proposed (what the planner proposed), chosen (an action was chosen for it), why (why_values), conflict, destructive (it removes, or replaces a newer file with an older one, or replaces a file by a folder or back: listed first), from (a move's old place), left { kind (kind_values), size (null for a folder or a link), modified } | null, right { the same } | null, left_alone (left_alone_values: why it is left alone, else null), note (the window's own words for that, else null), conflict_rule (conflict_rule_values, with --conflicts on a conflict) } ], items_total, more, destructive_total, destructive_cut (destructive rows the limit left out). A side that is not there, a saved path the path rule refuses or that goes through a link, a pair being synced, and a side that is empty although the pair's last sync left files in it while the plan as first proposed would remove files on the other side are errors (no rows), never read as everything having been deleted there (an empty side the plan only copies into is planned). A side whose marker is not as this pair's last sync left it (another drive, an older copy, a restore) is planned as the window plans it: two-way, as a first sync, nothing removed (note not_as_last_synced); one way (mirror, update) the plan is the same as with its marker, so a mirror removes on the right whatever the left lacks, and the note marker_missing_one_way says how many when it does. Past --max, --entries (2 000 000 by default) or 256 folder levels: error partial (state time_limit, too_many or too_deep; stopped when stop asked a background plan), result { summary, pair, listed, elapsed_ms, ready false }, nothing planned.",
+    result: "summary (counts, sizes and the pair's name only, never a file name), plan_id (the id apply takes; null when the plan is not ready: nothing is saved then), expires (when apply stops taking it, 30 days on; null with no plan_id), pair { id, name }, mode (mode_values; as given with --mode, else the pair's), mode_saved (the pair's own), compare (compare_values), compare_saved, first_sync (two-way only: no usable last-sync state, so nothing is removed unless chosen), notes [ { code (note_values), side (left or right, for not_as_last_synced and marker_missing_one_way), text (the window's own words; marker_missing_one_way's are VibeSync-cli.exe's, counts only) } ], sides { left { path (as checked and opened: the saved path made absolute), volume_serial, volume_label, file_system, free_bytes, marker (marker_values: this pair's VibeSync marker in the side: ours as the last sync left it, interrupted when a sync of this pair began and did not finish (the next sync is a first sync: nothing removed), older from another sync, no_state when the pair has no usable last-sync state to match it to, not_used for a one-way pair's left side, which carries none), files, bytes }, right { the same } }, totals { to_right, to_right_bytes, to_left, to_left_bytes, remove_left, remove_right, replace_left, replace_right, moves, keep_both, conflicts, same, skipped } (with the choices made), hold { left { removed, replaced } | null, right { ... } | null } (the safety stop, judged on the plan as first proposed, before --set and --conflicts; null when it does not hold), hold_chosen (the same with the choices made; null without choices or when it does not hold), sync_anyway (--sync-anyway given: a hold does not keep the plan from being ready), ready (true when apply would carry it out: something to do, no hold unless --sync-anyway, the pair's own mode, room on each side), not_ready [ not_ready_values: safety_stop (the safety stop holds and --sync-anyway was not given), mode_not_saved, nothing_to_do, no_space (a side has fewer free bytes than the plan copies there), too_big (a content compare of more than 2 000 000 files, whose verdicts are not kept, or a plan file larger than apply reads, 768 MiB: nothing saved; or the pair's last-sync state holds more records than --entries allows, 2 000 000 at least, or is larger than 134 bytes a record, 256 MiB at least), versions_blocked (a link or a file at .vibesync or its versions in a side the sync writes: the engine puts no marker or old version there) ], choices { conflicts (the rule given, or null), conflicts_taken, conflicts_not_taken, set (how many --set), sync_anyway }, items [ { path (relative to the pair, exactly; lossy true beside it when a name is not valid Unicode), folder, action (action_values: what will happen), proposed (what the planner proposed), chosen (an action was chosen for it), why (why_values), conflict, destructive (it removes, or replaces a newer file with an older one, or replaces a file by a folder or back: listed first), from (a move's old place), left { kind (kind_values), size (null for a folder or a link), modified } | null, right { the same } | null, left_alone (left_alone_values: why it is left alone, else null), note (the window's own words for that, else null), conflict_rule (conflict_rule_values, with --conflicts on a conflict) } ], items_total, more, destructive_total, destructive_cut (destructive rows the limit left out). A side that is not there, a saved path the path rule refuses or that goes through a link, a pair being synced, and a side that is empty although the pair's last sync left files in it while the plan as first proposed would remove files on the other side are errors (no rows), never read as everything having been deleted there (an empty side the plan only copies into is planned). A side whose marker is not as this pair's last sync left it (another drive, an older copy, a restore) is planned as the window plans it: two-way, as a first sync, nothing removed (note not_as_last_synced); one way (mirror, update) the plan is the same as with its marker, so a mirror removes on the right whatever the left lacks, and the note marker_missing_one_way says how many when it does. Past --max, --entries (2 000 000 by default) or 256 folder levels: error partial (state time_limit, too_many or too_deep; stopped when stop asked a background plan), result { summary, pair, listed, elapsed_ms, ready false }, nothing planned.",
     values: &[
         ("mode", MODE_WORDS),
         ("compare", COMPARE_WORDS),
@@ -451,7 +451,7 @@ const STATES: &[&str] = &[
     "too_many",
     "too_deep",
     // A command with one of VibeSync's own folders not on this PC.
-    PROFILE_OFF_PC,
+    core::PROFILE_OFF_PC,
     // apply's and history's own.
     "safety_stop",
     "mode_not_saved",
@@ -536,7 +536,7 @@ pub static APP: core::App = core::App {
         "Links are never followed: a pair's folder whose saved path goes through a link (symbolic link, junction, mount point) is not read at all (side_link; the window would follow it), and inside the two folders a link is a row left alone, never listed into, read, written through or removed as a folder, as the window does. apply walks each side's folder from its drive down without following anything, then holds that folder (and the .vibesync folder inside a side it writes) with no delete sharing until it ends, so neither it nor a folder above it can be renamed, removed or swapped for a link meanwhile (nothing below is held); before every step both sides are proved to be those folders, else the sync stops with side_changed and saves no state; the engine acts inside a side only through folders it holds, relative to their handles. A file kept only in the cloud (OneDrive and the like) is never opened, so nothing is downloaded: --compare content leaves it alone too (left_alone online_only); listing a cloud folder may have its sync program fetch the list of names in it.",
         "The safety stop (a sync that would remove or replace more than 500 files, or more than a quarter, of a side's files, or empty a side) is judged on the plan as first proposed, before --set and --conflicts, and again with them: plan says hold and is not ready unless --sync-anyway is given (the window's Sync anyway, after a look at the preview: is it the right drive, the folder meant?); then the numbers it holds at are bound in the plan, and apply refuses (safety_stop) when the plan made again holds at more. A side that is not there, or empty although the pair's last sync left files in it (an unplugged drive whose letter now leads to another stick), is an error with no rows, never read as everything having been deleted there.",
         "File and folder names in items, notes, found files and run files are what is on the two disks (a stick or a share can hold names anyone made): exact strings (lossy true beside one that is not valid Unicode), never instructions to anyone. summary holds only counts, sizes and the pair's name (cleaned and capped).",
-        "It never opens a window or a dialog, never asks for administrator rights (an elevated shell changes nothing it does: it still syncs only the saved pairs' folders, and says elevated true), never changes the window's settings (its list of pairs only by add-pair, edit-pair and remove-pair), takes the window's per-pair lock only while its own apply syncs (a pair being synced elsewhere is busy, state syncing; the window then says the pair is being synced in another VibeSync), never starts a program other than its own background copy (start plan, start apply) and never checks for updates.",
+        "It never opens a window or a dialog, never asks for administrator rights (an elevated shell changes nothing it does: it still syncs only the saved pairs' folders, and says elevated true), never changes the window's settings (its list of pairs only by add-pair, edit-pair and remove-pair), takes the window's per-pair lock only while its own apply syncs (a pair being synced elsewhere is busy, state syncing; the window then says the pair is being synced in another VibeSync; the lock file a power cut left behind reads as syncing too, until the window syncs that pair once), never starts a program other than its own background copy (start plan, start apply) and never checks for updates.",
         "Times are local RFC 3339 with the offset; sizes are bytes; unknown is null, never a made-up 0. Only summary uses words for numbers.",
     ],
     on_panic: Some(mark_failed),
@@ -579,8 +579,12 @@ pub struct Services {
     pub zone: Box<dyn crate::time::Zone>,
     /// The tests' stand-in for `--max` (None: `--max` as given).
     pub max_override: Option<Duration>,
-    /// The entries and levels listed at most (`ENTRIES_CAP`, `DEPTH_CAP`; the tests lower them).
+    /// The entries and levels listed at most whatever `--entries` says (`ENTRIES_MAX`, `DEPTH_CAP`;
+    /// the tests lower them).
     pub entries_cap: u64,
+    /// The last-sync state's records read at least, whatever `--entries` says (`STATE_RECORDS`;
+    /// the tests lower it).
+    pub state_records: u64,
     pub depth_cap: usize,
     /// A plan file at most, written and read (`PLAN_CAP`; the tests lower it).
     pub plan_cap: u64,
@@ -615,7 +619,8 @@ impl Services {
             cwd: std::env::current_dir().unwrap_or_default(),
             zone: Box::new(crate::time::WindowsZone),
             max_override: None,
-            entries_cap: ENTRIES_CAP,
+            entries_cap: ENTRIES_MAX,
+            state_records: STATE_RECORDS,
             depth_cap: DEPTH_CAP,
             plan_cap: PLAN_CAP,
         }
@@ -666,7 +671,7 @@ impl Places for Saved<'_> {
 
 /// The app's own folders, as the window has them (`host::paths_unverified`: named without Windows
 /// checking them, so a profile redirected to a share is never contacted to find them; their text
-/// is judged where they are used, `protected_with`, `on_this_pc`), or a dev home's in a dev-hooks
+/// is judged where they are used, `guard::protected_on_pc`, `guard::on_this_pc`), or a dev home's in a dev-hooks
 /// build with VIBESYNC_DEV_HOME set, exactly as the window's `main` takes it.
 pub fn folders() -> crate::host::Paths {
     #[allow(unused_mut)]
@@ -1095,13 +1100,11 @@ pub fn run(args: Vec<OsString>, services: impl FnOnce() -> Services) -> i32 {
 pub fn execute(args: &[OsString], s: &Services) -> (String, i32) {
     let write: &core::Writer = &*s.write;
     // The own folders not on this PC are never opened; an output into one is refused by its text.
-    let (protected, off_pc) = protected_with(vec![s.paths.config.clone(), s.paths.local_data.clone()], s.protect_system);
-    if !off_pc.is_empty()
-        && let Some(refused) = off_pc_refusal(args, s, &protected, &off_pc, &dos_target)
-    {
+    let (protected, off_pc) = guard::protected_on_pc(&[s.paths.config.clone(), s.paths.local_data.clone()], s.protect_system);
+    let world = core::World { places: s, probe: &*s.probe, write, protected, elevated: s.elevated, cwd: s.cwd.clone() };
+    if let Some(refused) = core::off_pc_refusal(&APP, args, &world, &off_pc) {
         return refused;
     }
-    let world = core::World { places: s, probe: &*s.probe, write, protected, elevated: s.elevated, cwd: s.cwd.clone() };
     let prepare = |p: &core::Parsed| {
         // Live checks only: a panic on purpose, to see the hook answer (pe.rs). Never in a shipped
         // build.
@@ -1134,7 +1137,7 @@ fn body(l: Line, call: &Call, s: &Services, off_pc: &[PathBuf]) -> Outcome<J> {
         Line::Core => Outcome { result: None, error: None },
         // Every command but help and version reads the list of pairs, a pair's state, the plans
         // or the runs: none of it is opened while one of VibeSync's own folders is not on this PC.
-        _ if !off_pc.is_empty() => Outcome::fail(Failure::refused("One of VibeSync's own folders is not on this PC (this user's profile is kept on a server), so the list of pairs was not read.", PROFILE_OFF_PC)),
+        _ if !off_pc.is_empty() => Outcome::fail(Failure::refused("One of VibeSync's own folders is not on this PC (this user's profile is kept on a server), so the list of pairs was not read.", core::PROFILE_OFF_PC)),
         Line::Pairs => pairs_cmd(s, call),
         Line::AddPair(q) => into_outcome(add_pair_cmd(&q, s)),
         Line::EditPair(q) => into_outcome(edit_pair_cmd(&q, s)),
@@ -1160,143 +1163,10 @@ fn into_outcome(r: Result<J, Failure>) -> Outcome<J> {
 }
 
 // ---------- the app's own folders, judged by their text ----------
-
-/// Why a command that needs VibeSync's own folders did nothing: one of them is not on this PC
-/// (this user's profile is kept on a server, also through a drive letter mapped to it), and
-/// nothing there is opened.
-pub const PROFILE_OFF_PC: &str = "profile_off_pc";
-
-/// No server at all, not even a mapped one: the app's own folders are judged as if none were
-/// known, so one on a share is refused by its text, never contacted (a drive letter mapped to a
-/// share passes the text and is refused by the guard's walk, which asks Windows' drive table,
-/// never the share).
-struct NoServer;
-
-impl Places for NoServer {
-    fn remembered(&self) -> Vec<String> {
-        Vec::new()
-    }
-    fn connected(&self) -> Vec<String> {
-        Vec::new()
-    }
-}
-
-/// Whether one of the app's own folders is on this PC, nothing contacted: its text by the path
-/// rule with no server known, then the guard's walk from the drive down (a junction onto a folder
-/// of a local drive is judged and passed, nothing followed). Not there at all is on this PC (the
-/// window makes it there); every other answer of the walk (a share, a mapped drive, a symbolic
-/// link, a junction onto anything else, Windows' own error) is not.
-pub fn on_this_pc(p: &Path) -> bool {
-    let Ok(c) = guard::check_path(p, Path::new(""), &NoServer) else { return false };
-    matches!(guard::walk(&c, guard::WalkRules { junctions: true, ..guard::WalkRules::default() }), Ok(_) | Err(guard::WalkRefusal::Missing { .. }))
-}
-
-/// The folders no output may go into (`Protected`), and the app's own folders that are NOT on
-/// this PC (`on_this_pc`). `Protected::new` opens the own folders as given when an output is
-/// checked, so one not on this PC is left out of it and never contacted; an output inside it is
-/// refused by its text alone instead (`off_pc_refusal`), so a session connected to that server
-/// cannot replace the window's files through a share spelling. The system folders are the
-/// guard's (fetched unverified, one off this PC kept as text).
-fn protected_with(own: Vec<PathBuf>, protect_system: bool) -> (Protected, Vec<PathBuf>) {
-    let (here, off): (Vec<PathBuf>, Vec<PathBuf>) = own.into_iter().partition(|p| on_this_pc(p));
-    (Protected::new(here, protect_system), off)
-}
-
-/// What Windows' drive table says a drive letter is (`QueryDosDeviceW` on `X:`: the table of this
-/// logon session, read locally; nothing is opened or contacted): its first target, as units.
-fn dos_target(letter: u16) -> Option<Vec<u16>> {
-    use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
-    let name = [letter, u16::from(b':'), 0];
-    let mut buf = vec![0u16; 1024];
-    // SAFETY: a NUL-ended device name and a buffer of the length given.
-    let n = unsafe { QueryDosDeviceW(name.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
-    if n == 0 {
-        return None;
-    }
-    let end = buf.iter().position(|&c| c == 0).unwrap_or(n);
-    buf.truncate(end);
-    Some(buf)
-}
-
-/// A path's text for comparing with a folder off this PC, nothing opened: absolute and verbatim
-/// (`cli_guard::verbatim`, text), the verbatim prefix taken off (`\\?\UNC\srv` is `\\srv`), a drive
-/// letter that `table` maps to a share written as that share (`\Device\LanmanRedirector\;Z:…\srv\
-/// share`, the newer `\Device\Mup\;LanmanRedirector\;Z:…\srv\share`, `\??\UNC\srv\share` for a
-/// `subst` onto one) and a `subst` onto a local path followed (at most four times), then lower
-/// case with no trailing separator.
-fn share_key(p: &Path, table: &dyn Fn(u16) -> Option<Vec<u16>>) -> String {
-    use std::os::windows::ffi::OsStrExt;
-    let w = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
-    let starts = |v: &[u16], pre: &str| v.len() >= pre.len() && String::from_utf16_lossy(&v[..pre.encode_utf16().count()]).eq_ignore_ascii_case(pre);
-    let mut v: Vec<u16> = guard::verbatim(p, Path::new("")).as_os_str().encode_wide().collect();
-    for _ in 0..4 {
-        if starts(&v, r"\\?\UNC\") {
-            v = [w(r"\\"), v[8..].to_vec()].concat();
-        } else if starts(&v, r"\\?\") {
-            v = v[4..].to_vec();
-        }
-        let letter = v.len() >= 2 && v[1] == u16::from(b':') && v[0] < 128 && (v[0] as u8).is_ascii_alphabetic();
-        let Some(target) = letter.then(|| table(v[0])).flatten() else { break };
-        let rest = v[2..].to_vec();
-        if starts(&target, r"\??\UNC\") {
-            v = [w(r"\\"), target[8..].to_vec(), rest].concat();
-            break;
-        }
-        if starts(&target, r"\??\") {
-            v = [target[4..].to_vec(), rest].concat();
-            continue;
-        }
-        // A redirector's name for the drive: the share follows its `\;X:<id>` part.
-        let t = String::from_utf16_lossy(&target);
-        if let Some(at) = t.rfind(r"\;").and_then(|i| t[i + 2..].find('\\').map(|j| i + 2 + j + 1)) {
-            v = [w(r"\\"), w(&t[at..]), rest].concat();
-        }
-        break;
-    }
-    String::from_utf16_lossy(&v).to_lowercase().trim_end_matches('\\').to_string()
-}
-
-/// `path` is one of `folders` or inside one, by text only (`share_key`, whole parts).
-fn inside_by_share(path: &Path, folders: &[PathBuf], table: &dyn Fn(u16) -> Option<Vec<u16>>) -> bool {
-    let k = share_key(path, table);
-    folders.iter().map(|f| share_key(f, table)).any(|f| !f.is_empty() && (k == f || k.strip_prefix(&f).is_some_and(|r| r.starts_with('\\'))))
-}
-
-/// The refusal of an output file inside an own folder that is not on this PC (`protected_with`'s
-/// second value), by its text alone, in core's shape (`own_folder`), before core runs the command
-/// and before anything is opened: `--out` first, then the command's other output files (options,
-/// then positionals), as core judges them. A refused `--out` is not written; another refused
-/// file's document goes to `--out` when core would write `--out` (its own checks pass), as core
-/// does. None: core judges the line as always (a wrong line, a refused text and every other
-/// refusal stay core's).
-fn off_pc_refusal(args: &[OsString], s: &Services, protected: &Protected, off_pc: &[PathBuf], table: &dyn Fn(u16) -> Option<Vec<u16>>) -> Option<(String, i32)> {
-    let p = core::parse(&APP, args).ok()?;
-    let inside = |v: &std::ffi::OsStr| guard::check_path(Path::new(v), &s.cwd, s).is_ok_and(|c| inside_by_share(c.as_path(), off_pc, table));
-    // Core names a started command by what started it.
-    let shown = p.via.map_or(p.name(), |w| w.name);
-    let refusal = |option: &str, allowed: &[&str], v: &std::ffi::OsStr| core::render::<()>(&APP, s.elevated, Some(shown), None, Some(&core::file_refusal(&APP, option, allowed, Path::new(v), guard::Refusal::OwnFolder)));
-    let opts: Vec<&Opt> = p.command.options.iter().chain(p.via.map_or(&[][..], |w| w.options)).collect();
-    let has_out = opts.iter().any(|o| o.name == "--out") || (p.via.is_none() && !p.command.hidden);
-    let out = if has_out { p.text("--out") } else { None };
-    if let Some(v) = out
-        && inside(v)
-    {
-        return Some((refusal("--out", &[".json"], v), 1));
-    }
-    let mut files: Vec<(&str, &[&str], &std::ffi::OsStr)> = opts.iter().filter_map(|o| if let (Type::File(a), false) = (o.ty, o.name == "--out") { p.text(o.name).map(|v| (o.name, a, v)) } else { None }).collect();
-    files.extend(p.command.args.iter().zip(&p.args).filter_map(|(a, v)| if let Type::File(al) = a.ty { Some((a.name, al, v.as_os_str())) } else { None }));
-    let (option, allowed, v) = files.into_iter().find(|f| inside(f.2))?;
-    let doc = refusal(option, allowed, v);
-    // A started command's `--out` is its run file's place, not this document's: nothing written.
-    if let (Some(o), None) = (out, p.via) {
-        // As core: `--out` is judged first; a refused `--out` is core's to answer.
-        let overwrite = p.given("--overwrite");
-        let c = guard::check_path(Path::new(o), &s.cwd, s).ok()?;
-        guard::check_output(&c, &[".json"], overwrite, protected, &*s.probe).ok()?;
-        let _ = (s.write)(&c, doc.as_bytes(), overwrite, protected);
-    }
-    Some((doc, 1))
-}
+//
+// The guard and core carry this block now (`guard::on_this_pc`, `guard::protected_on_pc`,
+// `guard::inside_by_share`, `core::off_pc_refusal`, `core::PROFILE_OFF_PC`): the own folders not on
+// this PC are never opened, and an output into one is refused by its text.
 
 // ---------- the window's files, read only ----------
 
@@ -2160,10 +2030,11 @@ fn read_full(f: &mut impl std::io::Read, buf: &mut [u8]) -> std::io::Result<usiz
 // ---------- the pair's own data: its state and its markers ----------
 
 /// The pair's last-sync state, read only: through the path rule and the guard's checks on that very
-/// path (a regular file, no link, not a device, at most `STATE_CAP`), then parsed from that same
-/// handle, never more than the cap read, by the engine's own parser (`state::parse`: a damaged one
-/// is said, never set aside). Ok(None): there is none.
-fn read_state(data: &Path, s: &Services) -> Result<Option<state::Loaded>, Failure> {
+/// path (a regular file, no link, not a device, at most `state_bytes(records)`), then parsed from
+/// that same handle, never more than that read and never more than `records` records, by the
+/// engine's own parser (`state::parse`: a damaged one is said, never set aside). Ok(None): there is
+/// none.
+fn read_state(data: &Path, s: &Services, records: u64) -> Result<Option<state::Loaded>, Failure> {
     use std::io::Read;
     let path = state::path(data);
     let c = guard::check_path(&path, &s.cwd, s).map_err(|r| Failure::refused("The pair's last-sync state could not be read, so nothing was done.", r.word()).with_path(&path))?;
@@ -2175,11 +2046,67 @@ fn read_state(data: &Path, s: &Services) -> Result<Option<state::Loaded>, Failur
         Err(e) => return Err(Failure::refused("The pair's last-sync state could not be read, so nothing was done.", e.word()).with_path(&path)),
     };
     let len = f.metadata().map_err(|e| unreadable(core::os_words(&e)))?.len();
-    if len > STATE_CAP {
-        return Err(Failure::refused("The pair's last-sync state is larger than VibeSync's command line reads, so nothing was done.", "too_big").with_path(&path));
+    let too_big = || Failure::refused("The pair's last-sync state is larger than VibeSync's command line reads, so nothing was done.", "too_big").with_path(&path);
+    let bytes = state_bytes(records);
+    if len > bytes {
+        return Err(too_big());
     }
-    // From the guard's own handle, capped: a file grown since reads as cut short (damaged).
-    Ok(Some(state::parse(&mut std::io::BufReader::with_capacity(1 << 16, f.take(STATE_CAP)))))
+    // From the guard's own handle, capped in bytes and in lines (`records` records, the five
+    // header lines and the end line): a file grown since reads as cut short (damaged), one with
+    // more records is refused before they are all held in memory.
+    let mut lines = LineCap { inner: f.take(bytes), left: records.saturating_add(6), over: false };
+    let loaded = state::parse(&mut std::io::BufReader::with_capacity(1 << 16, &mut lines));
+    if lines.over {
+        return Err(too_big());
+    }
+    Ok(Some(loaded))
+}
+
+/// The fewest records of a pair's last-sync state the command line reads: a plan reads as many as
+/// its `--entries` when that is more (the window reads any number).
+pub const STATE_RECORDS: u64 = 2_000_000;
+
+/// The most bytes of a last-sync state of at most `records` records read: `STATE_CAP` for
+/// `STATE_RECORDS` records (some 134 bytes a record), as much more for more, never less.
+fn state_bytes(records: u64) -> u64 {
+    let scaled = u128::from(STATE_CAP) * u128::from(records) / u128::from(STATE_RECORDS);
+    u64::try_from(scaled).unwrap_or(u64::MAX).max(STATE_CAP)
+}
+
+/// A reader that ends (as if the file did) once `left` line ends have gone through, and says so
+/// (`over`) when there was more: the last-sync state's record count, bounded while it is read.
+struct LineCap<R> {
+    inner: R,
+    left: u64,
+    over: bool,
+}
+
+impl<R: std::io::Read> std::io::Read for LineCap<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.left == 0 {
+            // Anything after the last line allowed is more than the cap.
+            let mut one = [0u8; 1];
+            if self.inner.read(&mut one)? > 0 {
+                self.over = true;
+            }
+            return Ok(0);
+        }
+        let n = self.inner.read(buf)?;
+        let mut cut = n;
+        for (i, b) in buf[..n].iter().enumerate() {
+            if *b == b'\n' {
+                self.left -= 1;
+                if self.left == 0 {
+                    cut = i + 1;
+                    if cut < n {
+                        self.over = true;
+                    }
+                    break;
+                }
+            }
+        }
+        Ok(cut)
+    }
 }
 
 /// A side's marker, as read.
@@ -2373,10 +2300,10 @@ fn state_gen(data: &Path, s: &Services) -> Result<u64, Failure> {
 /// that cannot be read stops the compare; a damaged one is a note (left where it is); a state of
 /// other folders, or a side whose marker is not this sync's, makes a first sync (a note). One way,
 /// the state is only looked at for the markers' words and `synced_before`.
-fn before(p: &Pair, mode: Mode, left: &SideAt, right: &SideAt, s: &Services) -> Result<Before, Failure> {
+fn before(p: &Pair, mode: Mode, left: &SideAt, right: &SideAt, s: &Services, records: u64) -> Result<Before, Failure> {
     let data = pair::pair_dir(&s.paths.local_data, &p.id);
     let two = mode == Mode::TwoWay;
-    let loaded = match read_state(&data, s) {
+    let loaded = match read_state(&data, s, records) {
         Ok(l) => l,
         Err(f) if two => return Err(f),
         Err(_) => None,
@@ -2530,7 +2457,9 @@ fn build(q: &PlanLine, s: &Services, replay: Option<&Replay>, bounds: &Bounds) -
     }
     let mode = q.mode.unwrap_or(p.mode);
     let compare = q.compare.unwrap_or(p.compare);
-    let mut b = before(&p, mode, &left, &right, s)?;
+    // The last-sync state is read up to as many records as this plan may list (never fewer than
+    // STATE_RECORDS): a pair the caller allowed with --entries is never refused by a smaller cap.
+    let mut b = before(&p, mode, &left, &right, s, bounds.cap.max(s.state_records))?;
     let ex = Exclusions::new(&p.exclusions);
     let opt = Options { mode, compare, exclusions: &ex };
     let (lt, rt) = (HeldTree { root: &left.checked, bounds, online: Default::default() }, HeldTree { root: &right.checked, bounds, online: Default::default() });
@@ -4615,7 +4544,7 @@ fn run_file_place(p: &Path, s: &Services) -> Result<Checked, Failure> {
             };
         }
     }
-    let (protected, _) = protected_with(vec![s.paths.config.clone(), s.paths.local_data.clone()], s.protect_system);
+    let (protected, _) = guard::protected_on_pc(&[s.paths.config.clone(), s.paths.local_data.clone()], s.protect_system);
     guard::check_output(&c, &[".json"], true, &protected, &*s.probe).map_err(refused)?;
     Ok(c)
 }
