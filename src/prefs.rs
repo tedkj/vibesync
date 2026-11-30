@@ -41,7 +41,13 @@ pub struct Store<T> {
     went_bad: Arc<AtomicBool>,
     /// Called (on the saving thread) when `went_bad` is set: the app takes it in.
     waker: Arc<Mutex<Option<Waker>>>,
+    /// Stopped (`stop`, at exit when `finish` gave up): nothing more is written but a write
+    /// already inside `write_atomic` (whole or not at all).
+    stopped: Arc<AtomicBool>,
 }
+
+/// How long the window waits at exit for the last prefs save (`finish`), as the family's apps.
+pub const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl<T> Clone for Store<T> {
     fn clone(&self) -> Self {
@@ -55,6 +61,7 @@ impl<T> Clone for Store<T> {
             aside: self.aside.clone(),
             went_bad: self.went_bad.clone(),
             waker: self.waker.clone(),
+            stopped: self.stopped.clone(),
         }
     }
 }
@@ -125,6 +132,7 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
             aside: Default::default(),
             went_bad: Default::default(),
             waker: Default::default(),
+            stopped: Default::default(),
         }
     }
 
@@ -178,6 +186,38 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         *lock(&self.waker) = Some(f);
     }
 
+    /// From now on nothing is written: `flush` checks it after taking the store's write and
+    /// again right before writing, so only a write already inside `write_atomic` can still land
+    /// (whole or not at all). Changes still waiting are lost, as when the process ends.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether `stop` was called.
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+
+    /// At exit: what is still unwritten goes onto the file as it is now (`flush`), on a thread of
+    /// its own, waited for at most `limit`: a prefs file on a share that stopped answering never
+    /// holds the window's exit for good (its read, or a change's save stuck in one and holding
+    /// the store's write, would). True when the save ended in time; on a give-up the store is
+    /// stopped (`stop`), so nothing is written after it, and the changes not written are lost,
+    /// unsaid, as when the process ends.
+    pub fn finish(&self, limit: std::time::Duration) -> bool {
+        let me = self.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            me.flush();
+            let _ = tx.send(());
+        });
+        if rx.recv_timeout(limit).is_err() {
+            self.stop();
+            return false;
+        }
+        true
+    }
+
     /// Write the unwritten changes: read the file afresh, put every change onto it in order,
     /// write the result, and only then forget the changes. While the file cannot be read nothing
     /// is written and the changes wait for the next write (one still waiting at exit is lost:
@@ -186,6 +226,10 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
     /// own prefs with the changes.
     pub fn flush(&self) {
         let _w = lock(&self.write);
+        // Stopped while this waited for the write: nothing more lands.
+        if self.stopped() {
+            return;
+        }
         let n = lock(&self.changes).len();
         if n == 0 {
             return;
@@ -207,6 +251,11 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         let todo: Vec<Change<T>> = lock(&self.changes)[..n].to_vec();
         for f in &todo {
             f(&mut v);
+        }
+        // Stopped while the changes were read and applied: nothing lands (the changes wait, as
+        // for a file that cannot be written).
+        if self.stopped() {
+            return;
         }
         let ok = serde_json::to_vec_pretty(&v).map(|b| write_atomic(&self.path, &b).is_ok()).unwrap_or(false);
         if ok {

@@ -201,8 +201,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let ran = ui.run();
     APP.with(|a| *a.borrow_mut() = None);
     // What is still unwritten goes onto the file as it is now; a file that cannot be read now
-    // gets nothing (the change is lost, the other instance's prefs are not).
-    prefs.flush();
+    // gets nothing (the change is lost, the other instance's prefs are not). Waited for at most
+    // two seconds, then given up with nothing written after (a prefs file on a dead share).
+    prefs.finish(vibesync::prefs::EXIT_WAIT);
     ran
 }
 
