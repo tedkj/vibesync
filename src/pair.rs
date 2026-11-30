@@ -7,6 +7,8 @@ use crate::exclude::fold;
 use crate::plan::{Compare, Mode, STORE_DIR, Side};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 /// How long old versions are kept, in the form's order (0: forever).
 pub const KEEP_CHOICES: [u32; 4] = [7, 30, 90, 0];
@@ -438,67 +440,224 @@ pub fn try_lock(dir: &Path) -> Result<Lock, (bool, String)> {
 
 // ---------- pairs.json ----------
 
+/// One change of the window's to the list of pairs, kept until it is in the file and put onto
+/// the list as read right before each save (so another VibeSync's pairs stay). Each can be put
+/// on again and again with the same result: a save that failed tries it once more.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    /// This pair, in the place of the one with its id, or added at the end when there is none.
+    Put(Pair),
+    /// The pair with this id goes; once that is saved its own folder (`data`: its last-sync
+    /// state, last result and lock) goes too.
+    Remove { id: String, data: PathBuf },
+}
+
+impl Change {
+    pub fn apply(&self, list: &mut Vec<Pair>) {
+        match self {
+            Change::Put(p) => match list.iter_mut().find(|x| x.id == p.id) {
+                Some(slot) => *slot = p.clone(),
+                None => list.push(p.clone()),
+            },
+            Change::Remove { id, .. } => list.retain(|p| &p.id != id),
+        }
+    }
+}
+
+/// What a save of the staged changes came to (`Pairs::flush`).
+#[derive(Debug)]
+pub enum Flushed {
+    /// Nothing was waiting, or the store is stopped: nothing written.
+    Nothing,
+    /// Written: the list as it is in the file now, how many of the staged changes (the oldest)
+    /// it took, and a line for the user when the file there was damaged (kept aside first).
+    Saved { list: Vec<Pair>, done: usize, warn: Option<String> },
+    /// Not written (the changes wait for the next save): the file could not be read (`reading`)
+    /// or not written, Windows' words for why, and a damaged file's line as for `Saved`.
+    Failed { reading: bool, why: String, warn: Option<String> },
+}
+
+/// What a read of pairs.json found.
+enum OnDisk {
+    Missing,
+    List(Vec<Pair>),
+    Damaged,
+}
+
 /// pairs.json: the list, whole or not at all. A file that cannot be understood is kept aside
 /// (pairs.json.broken) rather than silently replaced by an empty list; one that is there but
-/// cannot be read right now (another program holds it) is never saved over.
+/// cannot be read right now (another program holds it) is never saved over. The window's changes
+/// are staged (`stage`) and saved off its thread (`flush`), each onto the list as it is on disk
+/// right then, in the order made, under one write lock; at exit `finish` waits a bounded time
+/// and then stops the store, as prefs do.
 pub struct Pairs {
     path: PathBuf,
-    unreadable: std::cell::Cell<bool>,
+    unreadable: AtomicBool,
+    /// The window's changes that are not in the file yet, oldest first.
+    changes: Mutex<Vec<Change>>,
+    /// The list as last loaded or saved: what the changes go onto when the file is missing or
+    /// damaged.
+    own: Mutex<Vec<Pair>>,
+    write: Mutex<()>,
+    /// Stopped (`stop`, at exit when `finish` gave up): nothing more is written but a write
+    /// already inside `write_atomic` (whole or not at all).
+    stopped: AtomicBool,
+}
+
+/// A lock that a panic elsewhere does not turn into a second one.
+fn locked<X>(m: &Mutex<X>) -> MutexGuard<'_, X> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Pairs {
     pub fn new(path: PathBuf) -> Pairs {
-        Pairs { path, unreadable: Default::default() }
+        Pairs { path, unreadable: Default::default(), changes: Default::default(), own: Default::default(), write: Default::default(), stopped: Default::default() }
     }
 
-    /// The pairs, and a line for the user when the file was damaged (kept aside). An error: the
-    /// file is there but could not be read in `tries` tries 100 ms apart; until a load succeeds,
-    /// `save` refuses.
-    pub fn load(&self, tries: u32) -> std::io::Result<(Vec<Pair>, Option<String>)> {
+    /// pairs.json read, `tries` tries 100 ms apart while it is there but cannot be read. Moves
+    /// nothing aside.
+    fn read(&self, tries: u32) -> std::io::Result<OnDisk> {
         let mut left = tries.max(1);
         let bytes = loop {
             match std::fs::read(&self.path) {
                 Ok(b) => break b,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    self.unreadable.set(false);
-                    return Ok((Vec::new(), None));
+                    self.unreadable.store(false, Ordering::SeqCst);
+                    return Ok(OnDisk::Missing);
                 }
                 Err(e) => {
                     left -= 1;
                     if left == 0 {
-                        self.unreadable.set(true);
+                        self.unreadable.store(true, Ordering::SeqCst);
                         return Err(e);
                     }
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
             }
         };
-        self.unreadable.set(false);
-        match std::str::from_utf8(&bytes).ok().and_then(|t| serde_json::from_str::<Vec<Pair>>(t).ok()) {
-            Some(v) => Ok((v.into_iter().map(Self::tidy).collect(), None)),
-            None => {
-                let keep = self.path.with_extension("json.broken");
-                let _ = std::fs::remove_file(&keep);
-                let _ = std::fs::rename(&self.path, &keep);
-                Ok((Vec::new(), Some(format!("The list of pairs could not be read; it was kept as {}.", keep.display()))))
-            }
-        }
+        self.unreadable.store(false, Ordering::SeqCst);
+        Ok(match std::str::from_utf8(&bytes).ok().and_then(|t| serde_json::from_str::<Vec<Pair>>(t).ok()) {
+            Some(v) => OnDisk::List(v.into_iter().map(Self::tidy).collect()),
+            None => OnDisk::Damaged,
+        })
     }
 
-    /// The list on disk as it is now, for a change to land on: None when there is none (or it
-    /// was damaged: kept aside, the line says so) and the caller's own list is the base.
-    pub fn load_existing(&self, tries: u32) -> std::io::Result<(Option<Vec<Pair>>, Option<String>)> {
-        if !self.path.exists() {
-            // Not there: nothing to merge with (and nothing a save could wipe).
-            self.unreadable.set(false);
-            return Ok((None, None));
-        }
-        let (v, warn) = self.load(tries)?;
-        Ok(if warn.is_some() { (None, warn) } else { (Some(v), None) })
+    /// A damaged pairs.json kept aside (replacing an older copy); the line for the user.
+    fn keep_aside(&self) -> String {
+        let keep = self.path.with_extension("json.broken");
+        let _ = std::fs::remove_file(&keep);
+        let _ = std::fs::rename(&self.path, &keep);
+        format!("The list of pairs could not be read; it was kept as {}.", keep.display())
+    }
+
+    /// The pairs, and a line for the user when the file was damaged (kept aside). An error: the
+    /// file is there but could not be read in `tries` tries 100 ms apart; until a load succeeds,
+    /// `save` refuses.
+    pub fn load(&self, tries: u32) -> std::io::Result<(Vec<Pair>, Option<String>)> {
+        let (v, warn) = match self.read(tries)? {
+            OnDisk::Missing => (Vec::new(), None),
+            OnDisk::List(v) => (v, None),
+            OnDisk::Damaged => (Vec::new(), Some(self.keep_aside())),
+        };
+        *locked(&self.own) = v.clone();
+        Ok((v, warn))
     }
 
     pub fn unreadable(&self) -> bool {
-        self.unreadable.get()
+        self.unreadable.load(Ordering::SeqCst)
+    }
+
+    /// One change of the window's, kept until it is in the file (`flush` writes it).
+    pub fn stage(&self, c: Change) {
+        locked(&self.changes).push(c);
+    }
+
+    /// The changes not in the file yet, oldest first.
+    pub fn pending(&self) -> Vec<Change> {
+        locked(&self.changes).clone()
+    }
+
+    /// From now on nothing is written: `flush` checks it after taking the write lock, before a
+    /// damaged file is moved aside and right before writing, so only a write already inside
+    /// `write_atomic` can still land (whole or not at all). Changes still waiting are lost, as
+    /// when the process ends.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+
+    /// Save the staged changes: read the file afresh (another VibeSync's pairs stay), put every
+    /// change onto it in order, write the result, and only then forget the changes. While the
+    /// file cannot be read or written nothing is forgotten: the changes wait for the next save. A
+    /// missing or damaged file (kept aside first) is replaced by the list as last loaded or saved,
+    /// with the changes. `report` hears what came of it while the write lock is still held, so
+    /// reports arrive in the order the saves were made. Its own pairs' folders of the pairs a
+    /// save removed go after that save.
+    pub fn flush(&self, report: impl FnOnce(Flushed)) {
+        let _w = locked(&self.write);
+        report(self.flush_locked());
+    }
+
+    fn flush_locked(&self) -> Flushed {
+        // Stopped while this waited for the write: nothing more lands.
+        if self.stopped() {
+            return Flushed::Nothing;
+        }
+        let todo = self.pending();
+        if todo.is_empty() {
+            return Flushed::Nothing;
+        }
+        let (base, warn) = match self.read(5) {
+            Ok(OnDisk::List(v)) => (v, None),
+            Ok(OnDisk::Missing) => (locked(&self.own).clone(), None),
+            // Stopped while it was read: the person's file is not moved aside either.
+            Ok(OnDisk::Damaged) if self.stopped() => return Flushed::Nothing,
+            Ok(OnDisk::Damaged) => (locked(&self.own).clone(), Some(self.keep_aside())),
+            Err(e) => return Flushed::Failed { reading: true, why: crate::copy::describe(&e), warn: None },
+        };
+        let mut list = base;
+        for c in &todo {
+            c.apply(&mut list);
+        }
+        // Stopped while it was read and the changes put on: nothing lands.
+        if self.stopped() {
+            return Flushed::Nothing;
+        }
+        if let Err(e) = self.save(&list) {
+            return Flushed::Failed { reading: false, why: crate::copy::describe(&e), warn };
+        }
+        locked(&self.changes).drain(..todo.len());
+        *locked(&self.own) = list.clone();
+        for c in &todo {
+            if let Change::Remove { data, .. } = c
+                && !self.stopped()
+            {
+                let _ = std::fs::remove_dir_all(data);
+            }
+        }
+        Flushed::Saved { list, done: todo.len(), warn }
+    }
+
+    /// At exit: what is still staged goes onto the file as it is now (`flush`), on a thread of
+    /// its own, waited for at most `limit` (`prefs::EXIT_WAIT`): pairs.json on a share that
+    /// stopped answering never holds the exit for good. True when the save ended in time; on a
+    /// give-up the store is stopped, so nothing is written after it, and the changes not written
+    /// are lost, as when the process ends.
+    pub fn finish(self: &std::sync::Arc<Self>, limit: std::time::Duration) -> bool {
+        let me = self.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            me.flush(|_| {});
+            let _ = tx.send(());
+        });
+        if rx.recv_timeout(limit).is_err() {
+            self.stop();
+            return false;
+        }
+        true
     }
 
     fn tidy(mut p: Pair) -> Pair {
@@ -514,7 +673,7 @@ impl Pairs {
     }
 
     pub fn save(&self, pairs: &[Pair]) -> std::io::Result<()> {
-        if self.unreadable.get() {
+        if self.unreadable() {
             return Err(std::io::Error::other("the list of pairs on disk could not be read, so nothing is saved over it"));
         }
         crate::prefs::write_atomic(&self.path, &serde_json::to_vec_pretty(pairs).unwrap())

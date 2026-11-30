@@ -186,9 +186,10 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         *lock(&self.waker) = Some(f);
     }
 
-    /// From now on nothing is written: `flush` checks it after taking the store's write and
-    /// again right before writing, so only a write already inside `write_atomic` can still land
-    /// (whole or not at all). Changes still waiting are lost, as when the process ends.
+    /// From now on nothing is written: `flush` checks it after taking the store's write, before
+    /// a garbled file is moved aside and again right before writing, so only a write already
+    /// inside `write_atomic` can still land (whole or not at all). Changes still waiting are
+    /// lost, as when the process ends.
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
     }
@@ -237,6 +238,8 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         let base = match std::fs::read(&self.path) {
             Ok(b) => match serde_json::from_slice::<T>(&b) {
                 Ok(v) => Some(v),
+                // Stopped while it was read: the person's file is not moved aside either.
+                Err(_) if self.stopped() => None,
                 // Garbled: kept aside (replacing an older copy), never written over.
                 Err(_) if std::fs::rename(&self.path, broken_path(&self.path)).is_ok() => {
                     self.aside.store(true, Ordering::SeqCst);

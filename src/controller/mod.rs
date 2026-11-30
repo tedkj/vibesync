@@ -11,7 +11,7 @@ mod table;
 
 use crate::check::{Dot, Fetched, Local, Release, Rows};
 use crate::format::{self, bytes, count, files};
-use crate::pair::{self, Last, Outcome, Pair, Pairs};
+use crate::pair::{self, Change, Flushed, Last, Outcome, Pair, Pairs};
 use crate::plan::{Compare, Mode, Side};
 use crate::run::{self, Compared, Control, Live, Outcomes, Phase, Report};
 use crate::time::Zone;
@@ -100,6 +100,8 @@ pub(crate) enum Msg {
     Picked { what: Pick, path: Option<PathBuf> },
     /// Show old versions: the folders that are there.
     Revealed { seq: u64, found: Vec<PathBuf> },
+    /// What a save of the staged pair changes came to (one message per save started).
+    PairsSaved(Flushed),
 }
 
 #[derive(Clone, Copy)]
@@ -127,7 +129,12 @@ pub struct App {
     pub(crate) me: std::rc::Weak<App>,
     pub(crate) env: Env,
     pub prefs: prefs::Store<Prefs>,
-    store: Pairs,
+    /// pairs.json: the window's pair changes are staged there and saved off the UI thread.
+    store: Arc<Pairs>,
+    /// The pair saves: how many run, which changes landed, what waits for that.
+    saves: RefCell<PairSaves>,
+    /// Tries the staged pair changes again while a save failed (`PAIRS_RETRY`).
+    retry: Timer,
     pub(crate) pairs: RefCell<Vec<Pair>>,
     pub(crate) lasts: RefCell<HashMap<String, Last>>,
     /// Pairs whose last.json is there but could not be read (and why): their last result is
@@ -169,6 +176,30 @@ pub struct App {
     check_timer: Timer,
 }
 
+/// The window's pair saves (`change_pairs`, `pairs_saved`).
+#[derive(Default)]
+struct PairSaves {
+    /// Saves started whose answer has not been taken in yet.
+    running: u32,
+    /// Changes staged and changes saved so far: change `n` (counted from 1) is in the file once
+    /// `saved >= n` (saves take the staged changes oldest first).
+    staged: u64,
+    saved: u64,
+    /// The newest list a save wrote, shown once no save runs (`show_saved`).
+    latest: Option<Vec<Pair>>,
+    /// A failed save was said and none has landed since: the list says which pairs are not saved
+    /// yet, and the next save that lands says so.
+    failed: bool,
+    /// Status lines said once their change is saved ("Saved Photos.").
+    notes: Vec<(u64, String)>,
+}
+
+/// How often staged pair changes are tried again after a save failed.
+const PAIRS_RETRY: Duration = Duration::from_secs(30);
+
+/// The start of the toast a failed pair save shows (taken away once a save lands).
+const PAIRS_NOT_SAVED: &str = "The list of pairs could not be";
+
 /// SyncRow.action numbers (ui/types.slint).
 pub(crate) fn action_code(a: crate::plan::Action) -> i32 {
     use crate::plan::Action::*;
@@ -204,7 +235,7 @@ pub(crate) fn mode_of(i: i32) -> Mode {
 impl App {
     pub fn new(ui: &AppWindow, env: Env, prefs: prefs::Store<Prefs>) -> Rc<App> {
         let (tx, rx) = channel();
-        let store = Pairs::new(env.config.join("pairs.json"));
+        let store = Arc::new(Pairs::new(env.config.join("pairs.json")));
         let view = Rc::new(RefCell::new(table::TableView::new(env.zone.clone())));
         let model = Rc::new(SyncModel::new(view.clone()));
         let own = prefs.load();
@@ -215,6 +246,8 @@ impl App {
             env,
             prefs,
             store,
+            saves: RefCell::default(),
+            retry: Timer::default(),
             pairs: RefCell::default(),
             lasts: RefCell::default(),
             last_unread: RefCell::default(),
@@ -299,7 +332,8 @@ impl App {
         for id in ids {
             self.load_last(&id);
         }
-        let last = self.prefs.load().last_pair;
+        // The prefs as `new` read them: not read again on this thread.
+        let last = self.own_prefs.borrow().last_pair.clone();
         let first = self.pairs.borrow().iter().find(|p| Some(&p.id) == last.as_ref()).or(self.pairs.borrow().first()).map(|p| p.id.clone());
         if let Some(id) = first {
             self.select(&id);
@@ -431,6 +465,7 @@ impl App {
                 self.probed(seq, probe);
             }
             Msg::Picked { what, path } => self.picked(what, path),
+            Msg::PairsSaved(r) => self.pairs_saved(r),
             Msg::Revealed { seq, found } => {
                 self.awaited.borrow_mut().remove(&seq);
                 if seq == self.reveal_wait.get() {
@@ -466,24 +501,160 @@ impl App {
         self.pair(&id)
     }
 
-    /// Change the list of pairs and save it. The change lands on the list as it is on disk
-    /// now: another VibeSync may have added or changed pairs since this one read it, and those
-    /// stay. A list that cannot be read right now is never saved over.
-    pub(crate) fn change_pairs(&self, f: impl FnOnce(&mut Vec<Pair>)) -> Result<(), String> {
-        let (on_disk, warn) = self.store.load_existing(5).map_err(|e| format!("Could not read the list of pairs ({}); nothing was saved.", crate::copy::describe(&e)))?;
-        if let Some(w) = warn {
-            self.toast(w, ToastKind::Error);
+    /// Change the list of pairs and save it. The window shows the change at once, from its own
+    /// list; the save runs on a thread of its own (pairs.json beside the prefs may be on a share
+    /// that stops answering, and a read there froze the window). The change lands on the list as
+    /// it is on disk right before that save: another VibeSync may have added or changed pairs
+    /// since this one read it, and those stay. Changes are saved in the order made; a list that
+    /// cannot be read right now is never saved over, and a change that could not be saved waits
+    /// for the next save (`pairs_saved` says so).
+    pub(crate) fn change_pairs(&self, c: Change) -> u64 {
+        c.apply(&mut self.pairs.borrow_mut());
+        if let Change::Remove { id, .. } = &c {
+            self.lasts.borrow_mut().remove(id);
+            self.last_unread.borrow_mut().remove(id);
         }
-        let mut list = on_disk.unwrap_or_else(|| self.pairs.borrow().clone());
-        f(&mut list);
-        self.store.save(&list).map_err(|e| format!("Could not save the list of pairs: {}", crate::copy::describe(&e)))?;
-        for p in &list {
-            if !self.lasts.borrow().contains_key(&p.id) {
-                self.load_last(&p.id);
+        self.load_new_lasts();
+        self.store.stage(c);
+        let n = {
+            let mut s = self.saves.borrow_mut();
+            s.staged += 1;
+            s.staged
+        };
+        self.save_pairs();
+        n
+    }
+
+    /// A save of the staged pair changes, on a thread of its own.
+    fn save_pairs(&self) {
+        self.saves.borrow_mut().running += 1;
+        let (store, send) = (self.store.clone(), self.sender());
+        std::thread::spawn(move || store.flush(|r| send(Msg::PairsSaved(r))));
+    }
+
+    /// The status line says `text` once change `n` (`change_pairs`' number) is in the file: never
+    /// "Saved" for a change that then could not be saved.
+    pub(crate) fn say_when_saved(&self, n: u64, text: String) {
+        if self.saves.borrow().saved >= n {
+            self.say(text);
+        } else {
+            self.saves.borrow_mut().notes.push((n, text));
+        }
+    }
+
+    /// A save of the staged pair changes came back. Saved: its notes are said, and once no save
+    /// runs the list becomes the file's (`show_saved`). Not saved: said, the changes stay staged,
+    /// the list marks the pairs not saved yet, and the changes are tried again every
+    /// `PAIRS_RETRY` until a save lands (and at the next change and at exit).
+    fn pairs_saved(&self, r: Flushed) {
+        {
+            let mut s = self.saves.borrow_mut();
+            s.running = s.running.saturating_sub(1);
+        }
+        match r {
+            Flushed::Nothing => {}
+            Flushed::Saved { list, done, warn } => {
+                if let Some(w) = warn {
+                    self.toast(w, ToastKind::Error);
+                }
+                let (due, was_failed) = {
+                    let mut s = self.saves.borrow_mut();
+                    s.saved += done as u64;
+                    s.latest = Some(list);
+                    let saved = s.saved;
+                    let (due, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut s.notes).into_iter().partition(|(n, _)| *n <= saved);
+                    s.notes = rest;
+                    (due, std::mem::take(&mut s.failed))
+                };
+                if was_failed {
+                    let stale: Vec<i32> = self.toasts.borrow().iter().filter(|t| t.1.starts_with(PAIRS_NOT_SAVED)).map(|t| t.0).collect();
+                    for id in stale {
+                        self.dismiss_toast(id);
+                    }
+                    self.toast("The list of pairs is saved now.", ToastKind::Info);
+                    self.refresh();
+                }
+                for (_, text) in due {
+                    self.say(text);
+                }
+            }
+            Flushed::Failed { reading, why, warn } => {
+                if let Some(w) = warn {
+                    self.toast(w, ToastKind::Error);
+                }
+                self.saves.borrow_mut().failed = true;
+                let what = if reading { format!("{PAIRS_NOT_SAVED} read ({why}), so it was not saved over.") } else { format!("{PAIRS_NOT_SAVED} saved ({why}).") };
+                self.toast(format!("{what} Your change stays in this window, and VibeSync keeps trying to save it; if it still cannot, the pair is back as it was the next time VibeSync starts."), ToastKind::Error);
+                self.refresh();
             }
         }
-        *self.pairs.borrow_mut() = list;
-        Ok(())
+        let running = self.saves.borrow().running;
+        // The newest saved list only once no save runs: the staged changes are then the ones no
+        // save has taken (only this thread stages), so none shows undone for a moment.
+        if running == 0 {
+            let latest = self.saves.borrow_mut().latest.take();
+            if let Some(list) = latest {
+                self.show_saved(list);
+            }
+        }
+        let pending = !self.store.pending().is_empty();
+        if pending && running == 0 && !self.retry.running() {
+            let me = self.me.clone();
+            self.retry.start(TimerMode::Repeated, PAIRS_RETRY, move || {
+                if let Some(a) = me.upgrade() {
+                    a.retry_pairs();
+                }
+            });
+        } else if !pending {
+            self.retry.stop();
+        }
+    }
+
+    /// The retry timer: the staged changes saved again, unless a save runs; none left, it stops.
+    fn retry_pairs(&self) {
+        if self.store.pending().is_empty() {
+            self.retry.stop();
+        } else if self.saves.borrow().running == 0 {
+            self.save_pairs();
+        }
+    }
+
+    /// The list as a save wrote it (pairs another VibeSync or the command line added meanwhile
+    /// join it), with the changes staged since on top. When that changes the pair on screen
+    /// (the command line edited it), its preview goes, as a pick of another pair does, so Sync
+    /// never runs a plan made for other folders; a sync under way keeps its own copy and its
+    /// result asks for a new compare anyway.
+    fn show_saved(&self, list: Vec<Pair>) {
+        let mut shown = list;
+        for c in self.store.pending() {
+            c.apply(&mut shown);
+        }
+        if shown == *self.pairs.borrow() {
+            return;
+        }
+        let before = self.current();
+        *self.pairs.borrow_mut() = shown;
+        self.load_new_lasts();
+        if self.current() != before && !self.syncing() {
+            self.stop_compare();
+            *self.error.borrow_mut() = None;
+            self.view.borrow_mut().clear();
+            self.model.reset();
+        }
+        self.refresh();
+    }
+
+    /// The last result of each pair in the list that has none in memory yet.
+    fn load_new_lasts(&self) {
+        let ids: Vec<String> = self.pairs.borrow().iter().filter(|p| !self.lasts.borrow().contains_key(&p.id)).map(|p| p.id.clone()).collect();
+        for id in ids {
+            self.load_last(&id);
+        }
+    }
+
+    /// pairs.json's store, for the exit's bounded save (`Pairs::finish`).
+    pub fn pairs_store(&self) -> Arc<Pairs> {
+        self.store.clone()
     }
 
     /// A prefs change (an absolute setter): this window's copy takes it at once; the store puts
@@ -582,14 +753,7 @@ impl App {
         if p == before {
             return;
         }
-        if let Err(e) = self.change_pairs(|list| match list.iter_mut().find(|x| x.id == id) {
-            Some(slot) => *slot = p,
-            None => list.push(p),
-        }) {
-            self.toast(e, ToastKind::Error);
-            self.refresh();
-            return;
-        }
+        self.change_pairs(Change::Put(p));
         let shown = self.view.borrow().shown.is_some() || self.error.borrow().is_some();
         self.view.borrow_mut().clear();
         self.model.reset();
@@ -776,6 +940,12 @@ impl App {
         let sel = self.selected.borrow().clone();
         let now = self.now();
         let busy_id = if self.busy() { sel.clone() } else { None };
+        // After a failed save, the pairs whose change is not in the file yet say so.
+        let unsaved: Vec<String> = if self.saves.borrow().failed {
+            self.store.pending().into_iter().filter_map(|c| if let Change::Put(p) = c { Some(p.id) } else { None }).collect()
+        } else {
+            Vec::new()
+        };
         let rows: Vec<PairRow> = self
             .pairs
             .borrow()
@@ -800,6 +970,7 @@ impl App {
                         }
                     }
                 };
+                let line = if unsaved.contains(&p.id) { format!("Not saved yet · {line}") } else { line };
                 PairRow { name: crate::format::shown(&p.name).into(), line: crate::format::shown(&line).into(), state, mode: mode_index(p.mode), selected: sel.as_deref() == Some(p.id.as_str()) }
             })
             .collect();
@@ -1119,16 +1290,17 @@ impl App {
 
     // ---------- for the tests ----------
 
-    /// Wait (really) until nothing is under way and every answer is on screen. Tests only:
-    /// the app itself never blocks the UI thread.
+    /// Wait (really) until nothing is under way and every answer is on screen, pair saves'
+    /// included. Tests only: the app itself never blocks the UI thread.
     pub fn settle(&self) {
         let t0 = std::time::Instant::now();
+        let idle = || !self.busy() && self.awaited.borrow().is_empty() && self.saves.borrow().running == 0;
         loop {
             self.pump();
-            if !self.busy() && self.awaited.borrow().is_empty() {
+            if idle() {
                 std::thread::sleep(Duration::from_millis(2));
                 self.pump();
-                if !self.busy() && self.awaited.borrow().is_empty() {
+                if idle() {
                     return;
                 }
             }

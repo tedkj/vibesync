@@ -373,7 +373,7 @@ impl App {
         }
         let editing = self.form.borrow().editing.clone();
         let mut fresh_compare = false;
-        match &editing {
+        let saved = match &editing {
             Some(id) => {
                 let Some(old) = self.pair(id) else { return };
                 let moved = fold(&old.left.to_string_lossy()) != fold(&p.left.to_string_lossy()) || fold(&old.right.to_string_lossy()) != fold(&p.right.to_string_lossy());
@@ -387,38 +387,37 @@ impl App {
                     self.last_unread.borrow_mut().remove(id);
                 }
                 let replans = moved || old.mode != p.mode || old.compare != p.compare || old.exclusions != p.exclusions;
-                let q = p.clone();
-                if let Err(e) = self.change_pairs(|list| match list.iter_mut().find(|x| x.id == q.id) {
-                    Some(slot) => *slot = q,
-                    None => list.push(q),
-                }) {
-                    self.toast(e, ToastKind::Error);
-                    return;
-                }
+                let n = self.change_pairs(pair::Change::Put(p.clone()));
                 if replans {
                     self.view.borrow_mut().clear();
                     *self.error.borrow_mut() = None;
                     self.model.reset();
                 }
+                n
             }
             None => {
-                p.id = pair::new_id();
+                // Never the id of a pair this window shows, nor of one whose removal is not saved
+                // yet (another VibeSync's new pairs are kept by id too: ids are random, 48 bits).
+                let removing: Vec<String> = self.store.pending().into_iter().filter_map(|c| if let pair::Change::Remove { id, .. } = c { Some(id) } else { None }).collect();
+                p.id = loop {
+                    let id = pair::new_id();
+                    if self.pair(&id).is_none() && !removing.contains(&id) {
+                        break id;
+                    }
+                };
                 p.created = self.now();
-                let q = p.clone();
-                if let Err(e) = self.change_pairs(|list| list.push(q)) {
-                    self.toast(e, ToastKind::Error);
-                    return;
-                }
                 fresh_compare = true;
+                self.change_pairs(pair::Change::Put(p.clone()))
             }
-        }
+        };
         self.close_form();
         if fresh_compare {
             // A new pair: the user wants to see what a sync would do.
             self.select(&p.id);
             self.compare();
         }
-        self.say(format!("Saved {}.", p.name));
+        // Said once it is in the file, never before.
+        self.say_when_saved(saved, format!("Saved {}.", p.name));
         self.refresh();
     }
 
@@ -431,13 +430,8 @@ impl App {
 
     pub(crate) fn remove_pair(&self, id: &str) {
         let name = self.pair(id).map(|p| p.name).unwrap_or_default();
-        if let Err(e) = self.change_pairs(|list| list.retain(|p| p.id != id)) {
-            self.toast(e, ToastKind::Error);
-            return;
-        }
-        let _ = std::fs::remove_dir_all(self.data_dir(id));
-        self.lasts.borrow_mut().remove(id);
-        self.last_unread.borrow_mut().remove(id);
+        // Its own folder (last-sync state, last result) goes once the list without it is saved.
+        let saved = self.change_pairs(pair::Change::Remove { id: id.to_string(), data: self.data_dir(id) });
         self.close_form();
         if self.selected.borrow().as_deref() == Some(id) {
             *self.selected.borrow_mut() = None;
@@ -448,7 +442,7 @@ impl App {
                 self.select(&n);
             }
         }
-        self.say(format!("Removed {name}. Its folders are untouched."));
+        self.say_when_saved(saved, format!("Removed {name}. Its folders are untouched."));
         self.refresh();
     }
 }

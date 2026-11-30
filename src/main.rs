@@ -202,8 +202,13 @@ fn main() -> Result<(), slint::PlatformError> {
     APP.with(|a| *a.borrow_mut() = None);
     // What is still unwritten goes onto the file as it is now; a file that cannot be read now
     // gets nothing (the change is lost, the other instance's prefs are not). Waited for at most
-    // two seconds, then given up with nothing written after (a prefs file on a dead share).
+    // two seconds, then given up with nothing written after (a prefs file on a dead share). The
+    // staged pair changes (pairs.json, beside the prefs) the same, at the same time, so the exit
+    // waits two seconds at most for both.
+    let pairs = app.pairs_store();
+    let pairs_saved = std::thread::spawn(move || pairs.finish(vibesync::prefs::EXIT_WAIT));
     prefs.finish(vibesync::prefs::EXIT_WAIT);
+    let _ = pairs_saved.join();
     ran
 }
 
