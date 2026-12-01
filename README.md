@@ -101,13 +101,14 @@ side emptied) is judged on the plan as first proposed, before `--set` and `--con
 holds gets no `plan_id` unless you pass `--sync-anyway` (the window's "Sync anyway": look at the
 preview first, is it the right drive?), and then `apply` refuses if the plan made again holds at
 more than the numbers you passed. `--entries` raises the 2 000 000-entry bound a plan stops at (up
-to 20 000 000). A folder that is not there, or empty
-although the last sync left files in it while the plan would remove files on the other side (an
-unplugged drive whose letter now leads to another stick), is an error with no rows, never read as
-everything having been deleted there, unless you pass `--sync-anyway`: then it is planned as the
-window's "Sync anyway" plans it, and the files it removes from the other side go to old versions;
-an empty folder the plan only copies into (a new stick, an empty mirror target) is planned as the
-window plans it. While it reads, it holds nothing that
+to 20 000 000). A folder that is not there is an error with no rows (`side_missing`), always. A
+folder that is empty although the last sync left files in it while the plan would remove files on
+the other side (an unplugged drive whose letter now leads to another stick) is an error with no
+rows too (`side_empty`), never read as everything having been deleted there, unless you pass
+`--sync-anyway`: then it is planned as the window's "Sync anyway" plans it, the plan's note says
+that side is empty, and the files it removes from the other side go to old versions; an empty
+folder the plan only copies into (a new stick, an empty mirror target) is planned as the window
+plans it. While it reads, it holds nothing that
 keeps you from renaming or moving folders in your pair (a content compare reads each file in
 parts, closing it in between). Rows that
 remove a file, or replace a newer one with an older one, come first and are never cut silently.

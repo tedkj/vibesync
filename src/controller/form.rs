@@ -381,6 +381,8 @@ impl App {
                     self.stop_compare();
                     // The state is of the old folders (it says so itself, too): it goes.
                     let dir = self.data_dir(id);
+                    // The generation of the state forgotten now: a marker of it is the old sync's.
+                    p.forgotten_gen = crate::state::gen_on_disk(&crate::state::path(&dir)).unwrap_or(0);
                     let _ = std::fs::remove_file(crate::state::path(&dir));
                     let _ = std::fs::remove_file(dir.join("last.json"));
                     // Forgotten on purpose, in the pair's own record: a marker left in the folder

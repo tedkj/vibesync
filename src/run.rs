@@ -255,12 +255,15 @@ pub fn synced_before(p: &Pair, data: &Path, state_says: bool) -> bool {
 
 /// Whether this marker's bytes remember a sync of pair `p` on `side` (review r3): this pair's and
 /// side's, of a sync that finished (generation not 0: a sync killed before it ended leaves 0, and
-/// a first sync killed so never synced), and written after the pair's sync was last forgotten on
+/// a first sync killed so never synced), and written in or after the second the pair's sync was
+/// last forgotten (a sync finishing in the same second as the edit counts: review r4), and not
+/// of the generation that was forgotten then (`Pair::forgotten_gen`: the old sync's marker in the
+/// side that stayed, whatever second it was written in) on
 /// purpose (`Pair::forgotten`: its folders changed, so a marker left in the side that stayed is no
 /// memory).
 pub fn marker_remembers(p: &Pair, side: Side, bytes: &[u8]) -> bool {
     let word = if side == Side::Left { "left" } else { "right" };
-    serde_json::from_slice::<pair::Marker>(bytes).is_ok_and(|m| m.pair == p.id && m.side == word && m.generation != 0 && m.created > p.forgotten)
+    serde_json::from_slice::<pair::Marker>(bytes).is_ok_and(|m| m.pair == p.id && m.side == word && m.generation != 0 && m.created >= p.forgotten && (p.forgotten == 0 || m.generation != p.forgotten_gen))
 }
 
 /// The files the plan copies into `side` (what the person would get back there).

@@ -31,6 +31,9 @@ pub struct Pair {
     /// dialog or by `edit-pair`): unix seconds, 0 never. A marker written before then is no
     /// memory of a sync (window round 1, review r3).
     pub forgotten: i64,
+    /// The generation of the last-sync state that was forgotten then (0: none): a marker of that
+    /// generation is the old sync's, whatever second it was written in (review r4).
+    pub forgotten_gen: u64,
 }
 
 impl Default for Pair {
@@ -47,6 +50,7 @@ impl Default for Pair {
             compare_on_open: false,
             created: 0,
             forgotten: 0,
+            forgotten_gen: 0,
         }
     }
 }
