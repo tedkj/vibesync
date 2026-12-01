@@ -1704,15 +1704,29 @@ struct Vol {
     root: Option<(u64, [u8; 16])>,
 }
 
-/// Which file or folder a handle is: its volume's full serial and 128-bit file id (FILE_ID_INFO);
-/// None when the file system does not say, or says 0 (unknown, never "the same").
+/// Which file or folder a handle is: its volume's full serial and 128-bit file id (FILE_ID_INFO),
+/// else, where the file system has no such id (FAT32, exFAT and some servers answer error 87,
+/// measured), the 32-bit serial and the 64-bit index of `GetFileInformationByHandle` (the index in
+/// the first 8 bytes, exactly as `copy::identity` gives it). On FAT and exFAT that index names the
+/// folder's PLACE (it moves when the folder is renamed): enough to tell the side's folder from
+/// another, and the side's marker still decides what a sync may remove. None when neither says, or
+/// says 0 (unknown, never "the same").
 fn handle_ident(h: windows_sys::Win32::Foundation::HANDLE) -> Option<(u64, [u8; 16])> {
-    use windows_sys::Win32::Storage::FileSystem::{FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx};
+    use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx};
     // SAFETY: a zeroed out-parameter of the size given; `h` is a live handle of the caller's.
     let mut id: FILE_ID_INFO = unsafe { std::mem::zeroed() };
     // SAFETY: as above.
-    let ok = unsafe { GetFileInformationByHandleEx(h, FileIdInfo, (&mut id as *mut FILE_ID_INFO).cast(), std::mem::size_of::<FILE_ID_INFO>() as u32) } != 0;
-    (ok && id.FileId.Identifier != [0; 16] && id.VolumeSerialNumber != 0).then_some((id.VolumeSerialNumber, id.FileId.Identifier))
+    if unsafe { GetFileInformationByHandleEx(h, FileIdInfo, (&mut id as *mut FILE_ID_INFO).cast(), std::mem::size_of::<FILE_ID_INFO>() as u32) } != 0 {
+        return (id.FileId.Identifier != [0; 16] && id.VolumeSerialNumber != 0).then_some((id.VolumeSerialNumber, id.FileId.Identifier));
+    }
+    // SAFETY: a zeroed out-parameter the call fills; `h` as above.
+    let mut b: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(h, &mut b) } == 0 {
+        return None;
+    }
+    let mut file = [0u8; 16];
+    file[..8].copy_from_slice(&((u64::from(b.nFileIndexHigh) << 32) | u64::from(b.nFileIndexLow)).to_le_bytes());
+    (file != [0; 16] && b.dwVolumeSerialNumber != 0).then_some((u64::from(b.dwVolumeSerialNumber), file))
 }
 
 /// The volume a side is on (serial, label, file system), its free bytes and the folder's own
@@ -3640,7 +3654,8 @@ fn hold_side(p: &Pair, side: Side, writes: bool, places: &Saved, s: &Services) -
     // The walk's handle keeps every folder on the way where it is while the hold is opened.
     let root = open_folder(walked.as_path(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, 3).ok_or_else(changed)?;
     let ident = folder_ident(&root).filter(|i| Some(*i) == walk_id).ok_or_else(changed)?;
-    let engine = crate::copy::identity(&crate::scan::long(p.root(side))).ok().filter(|i| i.full).map(|i| (i.volume, i.file));
+    // The short form where the file system has no 128-bit id (FAT, exFAT), as `handle_ident` gives it.
+    let engine = crate::copy::identity(&crate::scan::long(p.root(side))).ok().map(|i| (i.volume, i.file));
     if engine != Some(ident) {
         return Err(changed());
     }
@@ -3731,7 +3746,8 @@ fn walk_side(p: &Pair, side: Side, places: &Saved, s: &Services) -> Result<guard
         Err(r) => return Err(fail(Failure::refused(format!("The saved {w} folder is not a plain folder VibeSync's command line can hold, so nothing was synced."), r.word()))),
     };
     let held = walked.folder().and_then(|h| handle_ident(std::os::windows::io::AsRawHandle::as_raw_handle(h) as _));
-    let engine = crate::copy::identity(&crate::scan::long(p.root(side))).ok().filter(|i| i.full).map(|i| (i.volume, i.file));
+    // The short form where the file system has no 128-bit id (FAT, exFAT), as `handle_ident` gives it.
+    let engine = crate::copy::identity(&crate::scan::long(p.root(side))).ok().map(|i| (i.volume, i.file));
     if held.is_none() || held != engine {
         return Err(fail(Failure::new("changed", format!("The saved {w} folder is not the folder its path leads to now, so nothing was synced.")).with_state("side_changed")));
     }

@@ -655,7 +655,6 @@ impl Pinned {
         };
         let put = || -> io::Result<Ident> {
             (&f).write_all(data)?;
-            let id = ident(&f)?;
             if let Some(old) = replacing {
                 match self.remove_if(name, old) {
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -664,7 +663,10 @@ impl Pinned {
             }
             self.before("rename", name);
             rename_to(&f, dir, name, replacing.is_none())?;
-            Ok(id)
+            // Which file it is read AFTER the rename, by the same handle: on FAT and exFAT a file's
+            // id names its entry's place and moves with the rename (measured: the next write's
+            // `remove_if` then took the marker for another file and left it), on NTFS it is the same.
+            ident(&f)
         };
         let r = put();
         if r.is_err() {
