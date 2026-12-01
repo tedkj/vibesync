@@ -58,7 +58,10 @@ back with Explorer). Whatever you can do in the window, an agent can ask for the
 saved in a pair) syncs here as it does there, and a folder that is not the one this pair last
 synced (another drive, an older copy, a restore) is synced as the window syncs it: a two-way pair
 as a first sync, which removes nothing; a mirror as planned, removals on the right included, and
-the plan's note `marker_missing_one_way` says how many.
+the plan's note `marker_missing_one_way` says how many. A two-way side that holds no file VibeSync
+would sync although the pair synced before (emptied together with its VibeSync folder) is asked
+about in the window before everything is copied back into it; here its plan is not ready
+(`side_emptied`) until you pass `--sync-anyway`, the window's answer.
 
 | Command | What it does |
 |---|---|
@@ -101,8 +104,10 @@ more than the numbers you passed. `--entries` raises the 2 000 000-entry bound a
 to 20 000 000). A folder that is not there, or empty
 although the last sync left files in it while the plan would remove files on the other side (an
 unplugged drive whose letter now leads to another stick), is an error with no rows, never read as
-everything having been deleted there; an empty folder the plan only copies into (a new stick, an
-empty mirror target) is planned as the window plans it. While it reads, it holds nothing that
+everything having been deleted there, unless you pass `--sync-anyway`: then it is planned as the
+window's "Sync anyway" plans it, and the files it removes from the other side go to old versions;
+an empty folder the plan only copies into (a new stick, an empty mirror target) is planned as the
+window plans it. While it reads, it holds nothing that
 keeps you from renaming or moving folders in your pair (a content compare reads each file in
 parts, closing it in between). Rows that
 remove a file, or replace a newer one with an older one, come first and are never cut silently.

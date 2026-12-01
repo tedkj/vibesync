@@ -105,7 +105,9 @@ pub fn write_atomic(path: &Path, body: &[u8]) -> std::io::Result<()> {
     let mut n = 0;
     let (tmp, mut file) = loop {
         let tmp = path.with_extension(if n == 0 { format!("{pid}.tmp") } else { format!("{pid}-{n}.tmp") });
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+        // FILE_FLAG_OPEN_REPARSE_POINT: a link at the temporary name (even one leading nowhere)
+        // is a name taken, never a way to make or write its target (window round 1).
+        match std::os::windows::fs::OpenOptionsExt::custom_flags(std::fs::OpenOptions::new().write(true).create_new(true), 0x0020_0000).open(&tmp) {
             Ok(f) => break (tmp, f),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 20 => n += 1,
             Err(e) => return Err(e),

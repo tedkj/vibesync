@@ -142,6 +142,10 @@ pub struct Compared {
     /// The state file's generation when the compare read it (0: none): the sync refuses if it
     /// changed since (another window synced the pair meanwhile).
     pub generation: u64,
+    /// A side that is empty with its VibeSync folder gone too, though this pair was synced with
+    /// files before (two-way): planned as a first sync (everything copied back into it), but the
+    /// window asks before it syncs, as for a side that is suddenly empty (window round 1).
+    pub emptied: Option<Side>,
 }
 
 fn side_missing(side: Side, root: &Path) -> String {
@@ -175,6 +179,9 @@ pub fn compare(p: &Pair, data: &Path, ctl: &Control) -> Result<Compared, String>
     // The generation the sync will check: the very state this compare read (one way, the file
     // as it is: a one-way plan does not use it, but a two-way sync in between still counts).
     let mut generation = None;
+    // The state says this pair synced files with these folders before (one memory of it; the
+    // last result and the markers are the others: `synced_before`).
+    let mut state_says = false;
     if p.mode == Mode::TwoWay {
         match state::load(&path, 10) {
             Err(e) => return Err(format!("Cannot read the last-sync state ({}): {}. Nothing was compared; try again.", path.display(), describe(&e))),
@@ -182,6 +189,7 @@ pub fn compare(p: &Pair, data: &Path, ctl: &Control) -> Result<Compared, String>
             Ok(state::Loaded::Damaged(msg)) => notes.push(msg),
             Ok(state::Loaded::Some(s)) => {
                 generation = Some(s.generation);
+                state_says = s.is_of(&p.id, &p.left, &p.right) && !s.is_empty();
                 // A marker that cannot be read right now is unknown: no compare, never "missing".
                 let mut matches = [true, true];
                 if s.is_of(&p.id, &p.left, &p.right) {
@@ -225,7 +233,57 @@ pub fn compare(p: &Pair, data: &Path, ctl: &Control) -> Result<Compared, String>
     if let Some(e) = &plan.root_error {
         return Err(e.clone());
     }
-    Ok(Compared { plan, notes, generation })
+    // A side that holds no file VibeSync would sync, planned as a first sync (no state used) while
+    // the pair is known to have synced before: emptied together with its VibeSync folder, or its
+    // state lost. Said as it is, instead of the first-sync note, and asked about at Sync.
+    let emptied = (p.mode == Mode::TwoWay).then(|| emptied_side(&plan, synced_before(p, data, state_says))).flatten().map(|(sd, _)| sd);
+    if let Some(sd) = emptied {
+        let w = if sd == Side::Left { "left" } else { "right" };
+        notes.retain(|n| !n.starts_with(&format!("The {w} folder is not as this pair last synced it")));
+        notes.push(emptied_text(sd, copies_into(&plan, sd)));
+    }
+    Ok(Compared { plan, notes, generation, emptied })
+}
+
+/// Whether the pair is known to have synced before, by any of its memories: its last-sync state
+/// (`state_says`), its last result (`last.json`), or this pair's marker on either side (window
+/// round 1, review r2: the state or the pair's own folder may be gone, a marker zeroed by a killed
+/// sync). A new pair has none of them.
+pub fn synced_before(p: &Pair, data: &Path, state_says: bool) -> bool {
+    state_says || matches!(pair::read_last(data), Ok(Some(_))) || [Side::Left, Side::Right].iter().any(|&s| pair::marker_bytes(p.root(s), &p.id).is_some_and(|b| marker_remembers(p, s, &b)))
+}
+
+/// Whether this marker's bytes remember a sync of pair `p` on `side` (review r3): this pair's and
+/// side's, of a sync that finished (generation not 0: a sync killed before it ended leaves 0, and
+/// a first sync killed so never synced), and written after the pair's sync was last forgotten on
+/// purpose (`Pair::forgotten`: its folders changed, so a marker left in the side that stayed is no
+/// memory).
+pub fn marker_remembers(p: &Pair, side: Side, bytes: &[u8]) -> bool {
+    let word = if side == Side::Left { "left" } else { "right" };
+    serde_json::from_slice::<pair::Marker>(bytes).is_ok_and(|m| m.pair == p.id && m.side == word && m.generation != 0 && m.created > p.forgotten)
+}
+
+/// The files the plan copies into `side` (what the person would get back there).
+pub fn copies_into(plan: &Plan, side: Side) -> u64 {
+    let t = plan.totals();
+    if side == Side::Left { t.to_left } else { t.to_right }
+}
+
+/// The side a two-way first-sync plan copies into while it holds no file VibeSync would sync, when
+/// the pair synced before (`synced_before`): the window asks, the command line holds the plan
+/// (`side_emptied`). None for a plan made against the state, and for a side nothing is copied into.
+pub fn emptied_side(plan: &Plan, synced_before: bool) -> Option<(Side, u64)> {
+    if plan.stateful || !synced_before {
+        return None;
+    }
+    [(Side::Left, plan.left_files), (Side::Right, plan.right_files)].into_iter().map(|(s, f)| (s, f, copies_into(plan, s))).find(|&(_, files, copies)| files == 0 && copies > 0).map(|(s, _, c)| (s, c))
+}
+
+/// What is said of a side emptied together with its VibeSync folder (`Compared::emptied`), in the
+/// words the window has for a side that is suddenly empty: `copies`, what the plan copies back.
+pub fn emptied_text(side: Side, copies: u64) -> String {
+    let w = if side == Side::Left { "left" } else { "right" };
+    format!("The {w} folder holds no file VibeSync would sync, though this pair was synced before (emptied, its VibeSync marker is missing or not this sync's, or another, empty drive): this sync would copy {} back into it.", files(copies))
 }
 
 // ---------- sync ----------
@@ -358,6 +416,17 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
             return rep;
         }
     }
+    // The pair's own data folder (its lock, state, last result) held as itself for the whole sync
+    // (window round 1, as the command line's `hold_data`): made where missing, nothing above it
+    // can be swapped while it is held, and a link at it or in it refuses the sync before anything
+    // is written. A data folder the guard does not hold (on a share, say) is used as before.
+    let _data = match hold_data(req.data) {
+        Ok(h) => h,
+        Err(msg) => {
+            refuse(&mut rep, msg, Refused::Lock);
+            return rep;
+        }
+    };
     let _lock = match pair::try_lock(req.data) {
         Ok(l) => l,
         Err((busy, e)) => {
@@ -541,6 +610,39 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
         }
     }
     rep
+}
+
+/// The pair's own data folder `data` held as itself (`cli_guard::own_folder` on its grandparent,
+/// the app's data folder, and its last two names, made where missing): Ok(None) where the guard
+/// does not hold it (a share, a name it does not take, or the person's own junction at the app's
+/// data folder or at its `pairs` folder: review r2, by path as before); Err with the sentence, naming
+/// the link, when a link is at the pair's own folder or in it.
+fn hold_data(data: &Path) -> Result<Option<crate::cli_guard::OwnFolder>, String> {
+    use crate::cli_guard::own_folder;
+    let link = |at: &Path| format!("A link is at or in this pair's own folder, where its state is written ({}), so nothing was changed.", at.display());
+    let is_link = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink() || std::os::windows::fs::MetadataExt::file_attributes(&m) & 0x400 != 0);
+    if is_link(data) {
+        return Err(link(data));
+    }
+    let (Some(id), Some(pairs), Some(base)) = (data.file_name().and_then(|n| n.to_str()), data.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()), data.parent().and_then(Path::parent)) else { return Ok(None) };
+    match own_folder(base, &[pairs, id], true) {
+        Ok(f) => match f.list(100_000) {
+            Ok(l) => match l.entries.iter().find(|e| e.is_link()) {
+                Some(e) => Err(link(&data.join(&e.name))),
+                None => Ok(Some(f)),
+            },
+            Err(_) => Ok(Some(f)),
+        },
+        // Not held (above the pair's own folder the person's own setup, or a place the guard does
+        // not walk): its entries looked at by path, a link among them refused all the same.
+        Err(_) => match std::fs::read_dir(data) {
+            Ok(rd) => match rd.flatten().map(|e| e.path()).find(|p| is_link(p)) {
+                Some(p) => Err(link(&p)),
+                None => Ok(None),
+            },
+            Err(_) => Ok(None),
+        },
+    }
 }
 
 /// What the store work left alone (RF6-1), into the report: each one a line of its own, and

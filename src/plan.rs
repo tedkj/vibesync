@@ -27,11 +27,22 @@ pub const STORE_DIR: &str = ".vibesync";
 /// pair's id); a leftover one is an interrupted sync's. A user's own `x.vstmp` is just a file.
 pub const TEMP_SUFFIX: &str = ".vstmp";
 
-/// The temp name a pair copies `name` to.
+/// The temp name a pair copies `name` to. A name so long that the 13 more units would pass the
+/// file system's 255 (window round 1: such a file could never be copied) gets a short temp name
+/// in the same folder instead: `vs-<16 hex digits of the name's hash>.<token>.vstmp`, still one
+/// of ours (`is_temp`).
 pub fn temp_name(name: &std::ffi::OsStr, pair_id: &str) -> std::ffi::OsString {
+    use std::hash::{Hash, Hasher};
+    use std::os::windows::ffi::OsStrExt;
     let tok: String = pair_id.chars().filter(|c| c.is_ascii_hexdigit()).chain(std::iter::repeat('0')).take(6).collect();
+    let tail = format!(".{}{TEMP_SUFFIX}", tok.to_ascii_lowercase());
+    if name.encode_wide().count() + tail.len() > 255 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        name.hash(&mut h);
+        return format!("vs-{:016x}{tail}", h.finish()).into();
+    }
     let mut t = name.to_owned();
-    t.push(format!(".{}{TEMP_SUFFIX}", tok.to_ascii_lowercase()));
+    t.push(tail);
     t
 }
 

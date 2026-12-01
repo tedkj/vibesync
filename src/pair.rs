@@ -27,6 +27,10 @@ pub struct Pair {
     pub keep_days: u32,
     pub compare_on_open: bool,
     pub created: i64,
+    /// When this pair's sync was last forgotten on purpose (its folders changed in the pair
+    /// dialog or by `edit-pair`): unix seconds, 0 never. A marker written before then is no
+    /// memory of a sync (window round 1, review r3).
+    pub forgotten: i64,
 }
 
 impl Default for Pair {
@@ -42,6 +46,7 @@ impl Default for Pair {
             keep_days: 30,
             compare_on_open: false,
             created: 0,
+            forgotten: 0,
         }
     }
 }
@@ -427,15 +432,22 @@ pub fn lock(dir: &Path) -> Result<Lock, String> {
 /// another reason (false), for `run::Refused` (the sentence is the same).
 pub fn try_lock(dir: &Path) -> Result<Lock, (bool, String)> {
     use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_DELETE_ON_CLOSE, OPEN_ALWAYS};
+    use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, GetFileInformationByHandle, OPEN_ALWAYS};
     std::fs::create_dir_all(dir).map_err(|e| (false, format!("Cannot use {}: {}.", dir.display(), crate::copy::describe(&e))))?;
     let w = crate::host::wide_path(&dir.join("lock"));
-    let h = unsafe { CreateFileW(w.as_ptr(), GENERIC_READ | GENERIC_WRITE, 0, std::ptr::null(), OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, std::ptr::null_mut()) };
+    // Opened as itself (window round 1): a link planted at `lock` is the thing opened and deleted
+    // when the handle closes, never what it leads to; it refuses the lock.
+    let h = unsafe { CreateFileW(w.as_ptr(), GENERIC_READ | GENERIC_WRITE, 0, std::ptr::null(), OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT, std::ptr::null_mut()) };
     if h == INVALID_HANDLE_VALUE {
         let e = std::io::Error::last_os_error();
         return Err(if crate::copy::is_locked(&e) { (true, "This pair is being synced in another VibeSync window.".into()) } else { (false, format!("Cannot lock the pair: {}.", crate::copy::describe(&e))) });
     }
-    Ok(Lock(h))
+    let lock = Lock(h);
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(h, &mut info) } == 0 || info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err((false, "Cannot lock the pair: a link is where its lock goes.".into()));
+    }
+    Ok(lock)
 }
 
 // ---------- pairs.json ----------

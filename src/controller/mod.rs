@@ -823,13 +823,10 @@ impl App {
         if !self.can_sync() {
             return;
         }
-        let hold = {
-            let v = self.view.borrow();
-            let s = v.shown.as_ref().unwrap();
-            if s.hold_ok { None } else { s.plan.check() }
-        };
-        if let Some(h) = hold {
-            let body = format!("{} Old versions keep everything for a while, but check the preview first: is the right drive connected, is it the folder you meant?", table::hold_text(&h));
+        let ask = table::ask(self.view.borrow().shown.as_ref().unwrap());
+        if let Some((t, hold)) = ask {
+            let tail = if hold { "Old versions keep everything for a while, but check the preview first" } else { "Check the preview first" };
+            let body = format!("{t} {tail}: is the right drive connected, is it the folder you meant?");
             self.ask(Confirm::SyncAnyway, "Sync anyway?", body, "Sync anyway", true);
             return;
         }
@@ -1368,13 +1365,16 @@ impl App {
             }
             return out;
         }
+        let ask = table::ask_text(s);
         for n in &s.notes {
+            // The emptied side's note is said once, in the line that says Sync asks.
+            if s.emptied.is_some() && n.contains("holds no file VibeSync would sync") {
+                continue;
+            }
             out.push((b(n.clone(), 1, ""), None));
         }
-        if !s.hold_ok
-            && let Some(h) = s.plan.check()
-        {
-            out.push((b(format!("{} Sync asks once more before it starts.", table::hold_text(&h)), 2, ""), None));
+        if let Some(t) = ask {
+            out.push((b(format!("{t} Sync asks once more before it starts."), 2, ""), None));
         }
         out
     }

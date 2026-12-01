@@ -165,7 +165,7 @@ const WHY_VALUES: &[&str] = &[
 const KIND_VALUES: &[&str] = &["file", "folder", "link", "online_only", "bad_name"];
 const LEFT_ALONE_VALUES: &[&str] = &["link", "online_only", "bad_name", "case_twins", "unreadable", "not_compared", "changed_while_reading"];
 const MARKER_VALUES: &[&str] = &["ours", "interrupted", "older", "no_state", "not_used", "other_side", "other_pair", "damaged", "link", "missing", "unknown"];
-const NOT_READY_VALUES: &[&str] = &["nothing_to_do", "safety_stop", "mode_not_saved", "no_space", "too_big", "versions_blocked"];
+const NOT_READY_VALUES: &[&str] = &["nothing_to_do", "safety_stop", "side_emptied", "mode_not_saved", "no_space", "too_big", "versions_blocked"];
 const ON_OFF: &[&str] = &["on", "off"];
 const KEEP_WORDS: &[&str] = &["7", "30", "90", "0"];
 const ROW_RESULT_VALUES: &[&str] = &["failed", "changed", "left_alone", "not_reached"];
@@ -173,7 +173,7 @@ const MARK_VALUES: &[&str] = &["claimed", "started", "done", "refused", "interru
 const PHASE_VALUES: &[&str] = &["planning", "starting", "syncing", "removing", "tidying", "ended"];
 const RUN_STATE_VALUES: &[&str] = &["waiting", "running", "done", "stopped", "failed"];
 const BEGAN_VALUES: &[&str] = &["yes", "no", "unknown"];
-const NOTE_VALUES: &[&str] = &["state_damaged", "folders_changed", "not_as_last_synced", "marker_missing_one_way"];
+const NOTE_VALUES: &[&str] = &["state_damaged", "folders_changed", "not_as_last_synced", "side_emptied", "marker_missing_one_way"];
 const CONFLICT_RULE_VALUES: &[&str] = &["taken", "not_taken"];
 const OUTCOME_VALUES: &[&str] = &["ok", "warnings", "failed", "cancelled"];
 const SETTINGS_VALUES: &[&str] = &["read", "missing", "damaged", "unreadable"];
@@ -235,14 +235,14 @@ const PLAN: Cmd = Cmd {
         Opt::value("--compare", Type::Words(COMPARE_WORDS), Def::None, "Compare by size and modified time (time) or by the bytes themselves (content: both files read whole, which takes as long as reading them). Nothing is saved: the pair keeps its own."),
         Opt::value("--conflicts", Type::Words(CONFLICT_WORDS), Def::None, "What every conflict gets, where the row can take it: skip (as proposed), keep-left (the left's goes right), keep-right (the right's goes left), keep-both (the older one renamed name (conflict YYYY-MM-DD).ext, both kept). A conflict that cannot take it (a deletion against a change) stays skipped, said per row (conflict_rule not_taken). --set wins over it."),
         Opt { name: "--set", kind: core::Kind::Repeat(1000), ty: Type::Text("path=action"), default: Def::None, meaning: "A row's action, as the window's row menu sets it: the row's path relative to the pair (as items gives it, \\ between names; never a full path, never . or ..; a leading .\\ is dropped, for a name that starts with -), =, and one of copy_right, copy_left, remove_left, remove_right, move_right, move_left, keep_both or skip. A folder's action goes to everything inside it that can take it. The path must be a row of this plan; the action one the row can take (else a usage error, the ones it can take in detail). Split at the last =. Repeats, up to 1000 times." },
-        Opt::flag("--sync-anyway", "Pass the safety stop, as the window's Sync anyway does after the person has looked: the plan is ready although it holds, and the numbers it holds at (removed and replaced on each side) are bound in the plan; apply refuses (safety_stop) if the plan made again holds at more on either side. Without it a plan the safety stop holds is never ready."),
+        Opt::flag("--sync-anyway", "Pass the safety stop, as the window's Sync anyway does after the person has looked: the plan is ready although it holds, and the numbers it holds at (removed and replaced on each side) are bound in the plan; apply refuses (safety_stop) if the plan made again holds at more on either side. Without it a plan the safety stop holds is never ready. It also answers the window's other question, a side that holds no file VibeSync would sync although the pair synced before (not_ready side_emptied): the plan then copies everything back into that side, as the window does after its Sync anyway. It passes side_empty too (a side that holds no file at all although the pair's last sync left files in it, while the plan would remove files on the other side): the plan then removes those files from the other side, as the window's Sync anyway does, and they go to old versions; the safety stop's numbers are bound in the plan as always."),
         Opt::value("--entries", Type::Number { min: 1000, max: ENTRIES_MAX }, Def::Num(ENTRIES_CAP), "The most entries both folders together may hold before the preview stops (partial, too_many), up to 20 000 000: a bound on the memory one plan takes. apply plans again with the same bound. The pair's last-sync state is read up to as many records (2 000 000 at least), some 200 bytes of memory each."),
         Opt::flag("--all", "List the rows that are the same on both sides too (the window's \"Same\" filter)."),
         core::limit(1, 10_000, 1000, "How many rows are listed. Rows that remove or replace a newer file with an older one come first, and when the limit cuts some of them the result says how many."),
         PLAN_MAX,
     ],
     examples: &["plan Photos", "plan Photos --mode mirror", "plan Work --conflicts keep-left --set \"Finance\\budget.xlsx=copy_right\"", "plan Photos --sync-anyway", "plan 3fa0b6c2d4e1 --compare content --max 5m --out plan.json"],
-    result: "summary (counts, sizes and the pair's name only, never a file name), plan_id (the id apply takes; null when the plan is not ready: nothing is saved then), expires (when apply stops taking it, 30 days on; null with no plan_id), pair { id, name }, mode (mode_values; as given with --mode, else the pair's), mode_saved (the pair's own), compare (compare_values), compare_saved, first_sync (two-way only: no usable last-sync state, so nothing is removed unless chosen), notes [ { code (note_values), side (left or right, for not_as_last_synced and marker_missing_one_way), text (the window's own words; marker_missing_one_way's are VibeSync-cli.exe's, counts only) } ], sides { left { path (as checked and opened: the saved path made absolute), volume_serial, volume_label, file_system, free_bytes, marker (marker_values: this pair's VibeSync marker in the side: ours as the last sync left it, interrupted when a sync of this pair began and did not finish (the next sync is a first sync: nothing removed), older from another sync, no_state when the pair has no usable last-sync state to match it to, not_used for a one-way pair's left side, which carries none), files, bytes }, right { the same } }, totals { to_right, to_right_bytes, to_left, to_left_bytes, remove_left, remove_right, replace_left, replace_right, moves, keep_both, conflicts, same, skipped } (with the choices made), hold { left { removed, replaced } | null, right { ... } | null } (the safety stop, judged on the plan as first proposed, before --set and --conflicts; null when it does not hold), hold_chosen (the same with the choices made; null without choices or when it does not hold), sync_anyway (--sync-anyway given: a hold does not keep the plan from being ready), ready (true when apply would carry it out: something to do, no hold unless --sync-anyway, the pair's own mode, room on each side), not_ready [ not_ready_values: safety_stop (the safety stop holds and --sync-anyway was not given), mode_not_saved, nothing_to_do, no_space (a side has fewer free bytes than the plan copies there), too_big (a content compare of more than 2 000 000 files, whose verdicts are not kept, or a plan file larger than apply reads, 768 MiB: nothing saved; or the pair's last-sync state holds more records than --entries allows, 2 000 000 at least, or is larger than 134 bytes a record, 256 MiB at least), versions_blocked (a link or a file at .vibesync or its versions in a side the sync writes: the engine puts no marker or old version there) ], choices { conflicts (the rule given, or null), conflicts_taken, conflicts_not_taken, set (how many --set), sync_anyway }, items [ { path (relative to the pair, exactly; lossy true beside it when a name is not valid Unicode), folder, action (action_values: what will happen), proposed (what the planner proposed), chosen (an action was chosen for it), why (why_values), conflict, destructive (it removes, or replaces a newer file with an older one, or replaces a file by a folder or back: listed first), from (a move's old place), left { kind (kind_values), size (null for a folder or a link), modified } | null, right { the same } | null, left_alone (left_alone_values: why it is left alone, else null), note (the window's own words for that, else null), conflict_rule (conflict_rule_values, with --conflicts on a conflict) } ], items_total, more, destructive_total, destructive_cut (destructive rows the limit left out). A side that is not there, a saved path the path rule refuses or that goes through a link, a pair being synced, and a side that is empty although the pair's last sync left files in it while the plan as first proposed would remove files on the other side are errors (no rows), never read as everything having been deleted there (an empty side the plan only copies into is planned). A side whose marker is not as this pair's last sync left it (another drive, an older copy, a restore) is planned as the window plans it: two-way, as a first sync, nothing removed (note not_as_last_synced); one way (mirror, update) the plan is the same as with its marker, so a mirror removes on the right whatever the left lacks, and the note marker_missing_one_way says how many when it does. Past --max, --entries (2 000 000 by default) or 256 folder levels: error partial (state time_limit, too_many or too_deep; stopped when stop asked a background plan), result { summary, pair, listed, elapsed_ms, ready false }, nothing planned.",
+    result: "summary (counts, sizes and the pair's name only, never a file name), plan_id (the id apply takes; null when the plan is not ready: nothing is saved then), expires (when apply stops taking it, 30 days on; null with no plan_id), pair { id, name }, mode (mode_values; as given with --mode, else the pair's), mode_saved (the pair's own), compare (compare_values), compare_saved, first_sync (two-way only: no usable last-sync state, so nothing is removed unless chosen), notes [ { code (note_values), side (left or right, for not_as_last_synced, side_emptied and marker_missing_one_way), text (the window's own words; marker_missing_one_way's are VibeSync-cli.exe's, counts only) } ], sides { left { path (as checked and opened: the saved path made absolute), volume_serial, volume_label, file_system, free_bytes, marker (marker_values: this pair's VibeSync marker in the side: ours as the last sync left it, interrupted when a sync of this pair began and did not finish (the next sync is a first sync: nothing removed), older from another sync, no_state when the pair has no usable last-sync state to match it to, not_used for a one-way pair's left side, which carries none), files, bytes }, right { the same } }, totals { to_right, to_right_bytes, to_left, to_left_bytes, remove_left, remove_right, replace_left, replace_right, moves, keep_both, conflicts, same, skipped } (with the choices made), hold { left { removed, replaced } | null, right { ... } | null } (the safety stop, judged on the plan as first proposed, before --set and --conflicts; null when it does not hold), hold_chosen (the same with the choices made; null without choices or when it does not hold), sync_anyway (--sync-anyway given: a hold does not keep the plan from being ready), ready (true when apply would carry it out: something to do, no hold and no emptied side unless --sync-anyway, the pair's own mode, room on each side), not_ready [ not_ready_values: safety_stop (the safety stop holds and --sync-anyway was not given), side_emptied (a side holds no file VibeSync would sync although the pair synced before, and --sync-anyway was not given: the window asks there), mode_not_saved, nothing_to_do, no_space (a side has fewer free bytes than the plan copies there), too_big (a content compare of more than 2 000 000 files, whose verdicts are not kept, or a plan file larger than apply reads, 768 MiB: nothing saved; or the pair's last-sync state holds more records than --entries allows, 2 000 000 at least, or is larger than 134 bytes a record, 256 MiB at least), versions_blocked (a link or a file at .vibesync or its versions in a side the sync writes: the engine puts no marker or old version there) ], choices { conflicts (the rule given, or null), conflicts_taken, conflicts_not_taken, set (how many --set), sync_anyway }, items [ { path (relative to the pair, exactly; lossy true beside it when a name is not valid Unicode), folder, action (action_values: what will happen), proposed (what the planner proposed), chosen (an action was chosen for it), why (why_values), conflict, destructive (it removes, or replaces a newer file with an older one, or replaces a file by a folder or back: listed first), from (a move's old place), left { kind (kind_values), size (null for a folder or a link), modified } | null, right { the same } | null, left_alone (left_alone_values: why it is left alone, else null), note (the window's own words for that, else null), conflict_rule (conflict_rule_values, with --conflicts on a conflict) } ], items_total, more, destructive_total, destructive_cut (destructive rows the limit left out). A side that is not there, a saved path the path rule refuses or that goes through a link, a pair being synced, and a side that is empty although the pair's last sync left files in it while the plan as first proposed would remove files on the other side are errors (no rows), never read as everything having been deleted there (an empty side the plan only copies into is planned; with --sync-anyway that last case is planned as the window's Sync anyway plans it: the files it removes from the other side go to old versions). A side whose marker is not as this pair's last sync left it (another drive, an older copy, a restore) is planned as the window plans it: two-way, as a first sync, nothing removed (note not_as_last_synced; when that side holds no file VibeSync would sync, emptied together with its VibeSync folder, the note is side_emptied and the plan is not ready without --sync-anyway, as the window asks); one way (mirror, update) the plan is the same as with its marker, so a mirror removes on the right whatever the left lacks, and the note marker_missing_one_way says how many when it does. Past --max, --entries (2 000 000 by default) or 256 folder levels: error partial (state time_limit, too_many or too_deep; stopped when stop asked a background plan), result { summary, pair, listed, elapsed_ms, ready false }, nothing planned.",
     values: &[
         ("mode", MODE_WORDS),
         ("compare", COMPARE_WORDS),
@@ -362,10 +362,10 @@ const APPLY: Cmd = Cmd {
     examples: &["apply 001795410101797-63196", "apply 001795410101797-63196 --max 5m --out applied.json"],
     result: APPLIED_RESULT,
     notes: &[
-        "Refused, nothing changed: not_found (no such plan, or more than 30 days old), refused with state done or interrupted (a plan is applied once; an interrupted one too, also when its process was killed before the sync began: history says whether it had begun; make a new plan), busy (state running: another apply of this plan; state syncing: the pair is syncing in a window or another apply), changed (state rows_changed: items lists the rows that differ, { path, plan { action, why } | null, now { action, why } | null }, at most 50; pair_changed: the pair's folders, mode, compare, exclusions or days changed since (in the window or by edit-pair); side_changed: a side is another folder or volume than the plan's; synced_since: the window synced it meanwhile), refused with state safety_stop (the plan made again holds and its plan has no --sync-anyway, or holds at more on a side than the numbers --sync-anyway bound; items: left and right { removed, replaced } now), mode_not_saved, side_empty, no_space, versions_blocked (a link or a file at a side's .vibesync or its versions), side_link, data_link (a link in the pair's own data folder).",
+        "Refused, nothing changed: not_found (no such plan, or more than 30 days old), refused with state done or interrupted (a plan is applied once; an interrupted one too, also when its process was killed before the sync began: history says whether it had begun; make a new plan), busy (state running: another apply of this plan; state syncing: the pair is syncing in a window or another apply), changed (state rows_changed: items lists the rows that differ, { path, plan { action, why } | null, now { action, why } | null }, at most 50; pair_changed: the pair's folders, mode, compare, exclusions or days changed since (in the window or by edit-pair); side_changed: a side is another folder or volume than the plan's; synced_since: the window synced it meanwhile), refused with state safety_stop (the plan made again holds and its plan has no --sync-anyway, or holds at more on a side than the numbers --sync-anyway bound; items: left and right { removed, replaced } now), mode_not_saved, side_empty (only for a plan made without --sync-anyway, which passes it), side_emptied (a side holds no file VibeSync would sync although the pair synced before, and the plan was made without --sync-anyway), no_space, versions_blocked (a link or a file at a side's .vibesync or its versions), side_link, data_link (a link in the pair's own data folder).",
         "While apply syncs it holds each side's own folder (and the .vibesync folder inside a side it writes, made first when it is not there yet), opened as itself with reading and writing shared but never deleting: neither those folders nor any folder above them can be renamed, moved or removed until the apply ends (the window would say the pair is being synced), and a side cannot become a link meanwhile. A side on a network share or a mapped drive the person saved is held from the share's (or drive's) root down, every folder on the way opened as itself, a link at any level refused; the server keeps them in place (as it does for the window's own steps), and the side is proved the held folder by its file id where the server gives one, else by its being that plain folder still. Nothing below them is held. Before every step both sides are proved to be the held folders by their saved paths; one that is not stops the sync there: partial, state side_changed, exit 1, and that sync's state is not saved (a two-way pair's next plan is a first sync, which removes nothing).",
         "partial: the sync ran and some rows were not done (warnings), or it stopped (time_limit, stopped), or it lost a side or the disk filled (state side_lost or disk_full), or a side led elsewhere (side_changed) or a link appeared in the pair's data folder (data_link): result says exactly what was done.",
-        "A file's other data streams are copied with it (Windows' own copy). A name of more than 242 characters cannot be copied: the engine's temporary name beside it (name.<6 hex>.vstmp, 13 more) passes Windows' 255-character limit, so that row fails (the window's sync too).",
+        "A file's other data streams are copied with it (Windows' own copy). A name so long that the temporary name's 13 more characters (name.<6 hex>.vstmp) would pass Windows' 255-character limit is copied through a short temporary name in the same folder (vs-<16 hex>.<6 hex>.vstmp), by the window's sync too.",
         "Plan again for the rest: Plan again for the rest: a stopped or killed sync needs no repair (the next plan shows what is left, and a two-way pair's next sync after a kill is a first sync, which removes nothing).",
     ],
     values: &[("outcome", OUTCOME_VALUES), ("result", ROW_RESULT_VALUES), ("side", SIDE_VALUES)],
@@ -447,6 +447,7 @@ const STATES: &[&str] = &[
     "marker_unreadable",
     "side_unreadable",
     "side_empty",
+    "side_emptied",
     "time_limit",
     "too_many",
     "too_deep",
@@ -1499,6 +1500,7 @@ fn add_pair_cmd(q: &PairLine, s: &Services) -> Result<J, Failure> {
         keep_days: q.keep_days.unwrap_or(30),
         compare_on_open: q.compare_on_open.unwrap_or(false),
         created: (s.now_ms)().div_euclid(1000),
+        forgotten: 0,
     };
     // The folders as found on disk, as the dialog looks before Save (their paths checked and walked
     // above: nothing on the way is a link).
@@ -1572,6 +1574,9 @@ fn edit_pair_cmd(q: &PairLine, s: &Services) -> Result<J, Failure> {
     // dialog takes it away before it saves; a refused forget saves nothing.
     if moved {
         forget_sync(&p.id, s)?;
+        // Forgotten on purpose, in the pair's own record (review r3): a marker left in the folder
+        // that stayed is no memory of a sync from now on, as in the window.
+        p.forgotten = (s.now_ms)() / 1000;
     }
     let q2 = p.clone();
     change_pairs(s, |list| {
@@ -2274,6 +2279,10 @@ struct Before {
     /// Each side's marker generation as read (None: no marker of this pair read there), for an
     /// apply's record (whether a sync began, when its process died).
     marker_gens: [Option<u64>; 2],
+    /// The pair is known to have synced before by any of its memories, as the window's compare
+    /// asks (`run::synced_before`: its state, its last result, a finished sync's marker written
+    /// since the pair's sync was last forgotten): the emptied-side question (review r3).
+    remembered: bool,
 }
 
 /// The state file's generation by `state::gen_on_disk`'s rule (its second line, `gen\t<n>`; 0 when
@@ -2331,6 +2340,7 @@ fn before(p: &Pair, mode: Mode, left: &SideAt, right: &SideAt, s: &Services, rec
     let state_generation = st.as_ref().filter(|_| of_these).map(|x| x.generation);
     let mut markers = ["unknown"; 2];
     let mut matches = [true, true];
+    let mut marker_memory = false;
     for (k, at) in [left, right].into_iter().enumerate() {
         let w = side_word(at.side);
         // One way, the left (the source) carries no marker: a sync never writes it.
@@ -2348,6 +2358,7 @@ fn before(p: &Pair, mode: Mode, left: &SideAt, right: &SideAt, s: &Services, rec
                     && mk.side == side_word(at.side)
                 {
                     marker_gens[k] = Some(mk.generation);
+                    marker_memory |= mk.generation != 0 && mk.created > p.forgotten;
                 }
                 markers[k] = marker_word(&m, &p.id, at.side, state_generation);
                 matches[k] = markers[k] == "ours";
@@ -2374,7 +2385,8 @@ fn before(p: &Pair, mode: Mode, left: &SideAt, right: &SideAt, s: &Services, rec
             state = Some(st);
         }
     }
-    Ok(Before { state, notes, markers, synced_before, generation, marker_gens })
+    let remembered = synced_before || marker_memory || read_last(&data, s).0.is_some();
+    Ok(Before { state, notes, markers, synced_before, generation, marker_gens, remembered })
 }
 
 /// A late usage error (a `--set` that matches no row, or an action the row cannot take): exit 2,
@@ -2407,6 +2419,9 @@ struct Built {
     verdicts: Vec<Verdict>,
     /// `--sync-anyway` (from the line, or bound in the plan file at apply).
     sync_anyway: bool,
+    /// A side emptied together with its VibeSync folder (`run::emptied_side`, the window's own
+    /// question): the plan is not ready without `--sync-anyway` (`side_emptied`).
+    emptied: Option<Side>,
 }
 
 /// Why `build` made no plan: an answer to give as it is, or a `--set` that names no row, two rows,
@@ -2495,12 +2510,15 @@ fn build(q: &PlanLine, s: &Services, replay: Option<&Replay>, bounds: &Bounds) -
     // deleted there". An empty side the plan only copies into (a new stick, a mirror's empty
     // target, a first sync) is planned as the window plans it.
     let proposed = plan.totals();
-    if b.synced_before {
+    // `--sync-anyway` plans it as the window's Sync anyway does (review r3, window parity): the
+    // files the plan removes from the other side go to old versions; the safety stop holds there
+    // too, so its numbers are bound in the plan and apply takes no more.
+    if b.synced_before && !q.sync_anyway {
         let (lp, rp) = (plan.left_files + lt.online.get(), plan.right_files + rt.online.get());
         for (side, mine, other, removes) in [(Side::Left, lp, rp, proposed.remove_right), (Side::Right, rp, lp, proposed.remove_left)] {
             if mine == 0 && other > 0 && removes > 0 {
                 let at = if side == Side::Left { &left } else { &right };
-                return Err(side_failure(Failure::new("changed", format!("The {} folder holds no file at all, although this pair's last sync left files in it; it may be another drive or a share that is not connected, so nothing was planned.", side_word(side))).with_state("side_empty"), at).into());
+                return Err(side_failure(Failure::new("changed", format!("The {} folder holds no file at all, although this pair's last sync left files in it; it may be another drive or a share that is not connected, so nothing was planned (--sync-anyway plans it as the window's Sync anyway: what it removes on the other side goes to old versions).", side_word(side))).with_state("side_empty"), at).into());
             }
         }
     }
@@ -2513,6 +2531,16 @@ fn build(q: &PlanLine, s: &Services, replay: Option<&Replay>, bounds: &Bounds) -
             format!("The right folder is not as this pair last synced it (its VibeSync marker is missing or from another sync), and this one-way sync removes {} there, as the window's would.", crate::format::files(proposed.remove_right)),
         ));
     }
+    // A side that holds no file VibeSync would sync, planned as a first sync while the pair synced
+    // before (any of its memories: the state, a marker of this pair on either side): the window
+    // asks before it copies everything back; here the plan is held (`side_emptied`) until
+    // `--sync-anyway` passes it, as the safety stop is (window round 1, review r2: window parity).
+    let emptied = if mode == Mode::TwoWay { crate::run::emptied_side(&plan, b.remembered) } else { None };
+    if let Some((sd, n)) = emptied {
+        b.notes.retain(|x| !(x.0 == "not_as_last_synced" && x.1 == Some(sd)));
+        b.notes.push(("side_emptied", Some(sd), crate::run::emptied_text(sd, n)));
+    }
+    let emptied = emptied.map(|(sd, _)| sd);
     // The safety stop, on the plan as first proposed (F7): the caller's choices cannot get under it.
     let hold = plan.check();
     let mut rule = None;
@@ -2557,7 +2585,7 @@ fn build(q: &PlanLine, s: &Services, replay: Option<&Replay>, bounds: &Bounds) -
     }
     let chosen_any = q.conflicts.is_some() || !q.sets.is_empty();
     let hold_chosen = if chosen_any { plan.check() } else { None };
-    Ok(Built { p, left, right, b, mode, compare, plan, hold, hold_chosen, rule, taken, not_taken, verdicts, sync_anyway: q.sync_anyway })
+    Ok(Built { p, left, right, b, mode, compare, plan, hold, hold_chosen, rule, taken, not_taken, verdicts, sync_anyway: q.sync_anyway, emptied })
 }
 
 /// The most the safety stop holds at on each side, of the plan as first proposed and with the
@@ -2604,6 +2632,9 @@ fn not_ready_words(m: &Built, vols: &[Vol; 2]) -> Vec<&'static str> {
     }
     if (m.hold.is_some() || m.hold_chosen.is_some()) && !m.sync_anyway {
         w.push("safety_stop");
+    }
+    if m.emptied.is_some() && !m.sync_anyway {
+        w.push("side_emptied");
     }
     if m.mode != m.p.mode {
         w.push("mode_not_saved");
@@ -3862,6 +3893,9 @@ fn apply_inner(q: &ApplyLine, s: &Services, hooks: &mut Hooks) -> Result<Outcome
     {
         let side = |x: Option<(u64, u64)>| x.map_or(J::Null, |(removed, replaced)| obj! { "removed" => removed, "replaced" => replaced });
         return Err(Failure::refused("The safety stop holds this sync at more than the plan was made with (or the plan did not pass it with --sync-anyway), so nothing was synced.", "safety_stop").with_items(vec![obj! { "left" => side(now.left), "right" => side(now.right) }]));
+    }
+    if words.contains(&"side_emptied") {
+        return Err(Failure::refused("A side holds no file VibeSync would sync though this pair synced before, and the plan did not pass that with --sync-anyway, so nothing was synced.", "side_emptied"));
     }
     if words.contains(&"mode_not_saved") {
         return Err(Failure::refused("The plan was made in a mode the pair does not have, so nothing was synced.", "mode_not_saved"));

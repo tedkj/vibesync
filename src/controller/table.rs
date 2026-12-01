@@ -39,6 +39,9 @@ pub struct Shown {
     pub report: Option<Report>,
     /// The safety stop was answered "sync anyway" for this plan.
     pub hold_ok: bool,
+    /// A side emptied together with its VibeSync folder (`run::Compared::emptied`): Sync asks
+    /// first, as the safety stop does.
+    pub emptied: Option<Side>,
     /// A sync of it was refused (the pair changed meanwhile): compare again first.
     pub stale: bool,
 }
@@ -98,7 +101,7 @@ impl TableView {
 
     pub fn show(&mut self, pair: String, c: Compared) {
         self.clear();
-        self.shown = Some(Shown { pair, plan: Arc::new(c.plan), generation: c.generation, notes: c.notes, outcomes: None, report: None, hold_ok: false, stale: false });
+        self.shown = Some(Shown { pair, plan: Arc::new(c.plan), generation: c.generation, notes: c.notes, outcomes: None, report: None, hold_ok: false, emptied: c.emptied, stale: false });
         self.refilter();
     }
 
@@ -200,6 +203,33 @@ fn capital(s: &str) -> String {
 /// overrides or zero-width characters).
 fn clean(s: &str) -> String {
     crate::format::shown(s)
+}
+
+/// What Sync asks about before it starts (None: nothing): a side emptied together with its
+/// VibeSync folder (window round 1), and the safety stop; nothing once "sync anyway" was said.
+pub(crate) fn ask_text(s: &Shown) -> Option<String> {
+    ask(s).map(|(t, _)| t)
+}
+
+/// `ask_text`, and whether the safety stop is part of it (its "old versions" words apply only
+/// then: a pure copy-back replaces or removes nothing). The emptied side's count is what the plan
+/// copies into it now (rows the person changed counted as they are now; none: not said).
+pub(crate) fn ask(s: &Shown) -> Option<(String, bool)> {
+    if s.hold_ok {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if let Some(sd) = s.emptied {
+        let n = crate::run::copies_into(&s.plan, sd);
+        if n > 0 {
+            parts.push(crate::run::emptied_text(sd, n));
+        }
+    }
+    let hold = s.plan.check();
+    if let Some(h) = &hold {
+        parts.push(hold_text(h));
+    }
+    (!parts.is_empty()).then(|| (parts.join(" "), hold.is_some()))
 }
 
 pub(crate) fn hold_text(h: &Hold) -> String {

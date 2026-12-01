@@ -334,7 +334,13 @@ pub fn save(path: &Path, s: &State) -> std::io::Result<()> {
     }
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     let r = (|| {
-        let mut w = std::io::BufWriter::with_capacity(1 << 16, std::fs::File::create(&tmp)?);
+        // Made new as itself (window round 1): anything left at the temporary name goes first (a
+        // link there is removed itself), and a link planted again in that instant fails the save;
+        // nothing is ever written through one.
+        use std::os::windows::fs::OpenOptionsExt;
+        let _ = std::fs::remove_file(&tmp);
+        let f = std::fs::OpenOptions::new().write(true).create_new(true).custom_flags(0x0020_0000).open(&tmp)?;
+        let mut w = std::io::BufWriter::with_capacity(1 << 16, f);
         s.write_to(&mut w)?;
         w.into_inner().map_err(|e| e.into_error())?.sync_all()?;
         std::fs::rename(&tmp, path)
