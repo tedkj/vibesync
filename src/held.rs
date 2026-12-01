@@ -543,7 +543,13 @@ impl Pinned {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
             Ok(f) => {
-                let m = f.metadata()?;
+                // Gone between the open and the look (measured on a NAS share with both sides on
+                // it: the `versions` folder the sync's unclaim had just removed still opened, and
+                // its look answered not found, so the pair's marker was never written): absent.
+                let m = match f.metadata() {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                    r => r?,
+                };
                 if m.file_type().is_symlink() || !m.is_dir() { Err(refusal(format!("{name} is a link or not a folder, so VibeSync does not use it"))) } else { Ok(()) }
             }
         }
@@ -653,6 +659,7 @@ impl Pinned {
                 r => break r?,
             }
         };
+        let placed = std::cell::Cell::new(false);
         let put = || -> io::Result<Ident> {
             (&f).write_all(data)?;
             if let Some(old) = replacing {
@@ -663,13 +670,16 @@ impl Pinned {
             }
             self.before("rename", name);
             rename_to(&f, dir, name, replacing.is_none())?;
+            placed.set(true);
             // Which file it is read AFTER the rename, by the same handle: on FAT and exFAT a file's
             // id names its entry's place and moves with the rename (measured: the next write's
             // `remove_if` then took the marker for another file and left it), on NTFS it is the same.
             ident(&f)
         };
         let r = put();
-        if r.is_err() {
+        // Only the temp file is ever disposed of: once renamed it IS the file at `name` (a failed
+        // look at its id afterwards never deletes what was just put in place).
+        if r.is_err() && !placed.get() {
             let _ = dispose(&f);
         }
         r
