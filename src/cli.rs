@@ -1710,7 +1710,7 @@ struct Vol {
 /// the first 8 bytes, exactly as `copy::identity` gives it). On FAT and exFAT that index names the
 /// folder's PLACE (it moves when the folder is renamed): enough to tell the side's folder from
 /// another, and the side's marker still decides what a sync may remove. None when neither says, or
-/// says 0 (unknown, never "the same").
+/// says 0 (unknown, never "the same"), but for a FAT drive's root (`short_ident`).
 fn handle_ident(h: windows_sys::Win32::Foundation::HANDLE) -> Option<(u64, [u8; 16])> {
     use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx};
     // SAFETY: a zeroed out-parameter of the size given; `h` is a live handle of the caller's.
@@ -1724,9 +1724,34 @@ fn handle_ident(h: windows_sys::Win32::Foundation::HANDLE) -> Option<(u64, [u8; 
     if unsafe { GetFileInformationByHandle(h, &mut b) } == 0 {
         return None;
     }
+    let index = (u64::from(b.nFileIndexHigh) << 32) | u64::from(b.nFileIndexLow);
+    short_ident(b.dwVolumeSerialNumber, index, || volume_root(h))
+}
+
+/// The short identity (32-bit serial, 64-bit index in the first 8 bytes). FAT and exFAT read a
+/// drive's ROOT index as 0 (measured): that root is known by its volume's serial alone, as the
+/// shared guard's walk knows it (`cli_guard`, `Walker::root`), so a side at a stick's root is that
+/// root again and another stick under the same letter is not. Any other index 0 stays unknown.
+fn short_ident(serial: u32, index: u64, at_root: impl FnOnce() -> bool) -> Option<(u64, [u8; 16])> {
+    if serial == 0 || (index == 0 && !at_root()) {
+        return None;
+    }
     let mut file = [0u8; 16];
-    file[..8].copy_from_slice(&((u64::from(b.nFileIndexHigh) << 32) | u64::from(b.nFileIndexLow)).to_le_bytes());
-    (file != [0; 16] && b.dwVolumeSerialNumber != 0).then_some((u64::from(b.dwVolumeSerialNumber), file))
+    file[..8].copy_from_slice(&index.to_le_bytes());
+    Some((u64::from(serial), file))
+}
+
+/// Whether a handle is a local volume's root folder: its name on its volume (FileNameInfo) is `\`
+/// (a share's handle names its server and share there).
+fn volume_root(h: windows_sys::Win32::Foundation::HANDLE) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{FileNameInfo, GetFileInformationByHandleEx};
+    // FILE_NAME_INFO: a u32 length in bytes, then the name; room for a short name only.
+    let mut buf = [0u32; 8];
+    // SAFETY: a buffer of the size given; `h` is a live handle of the caller's.
+    if unsafe { GetFileInformationByHandleEx(h, FileNameInfo, buf.as_mut_ptr().cast(), std::mem::size_of_val(&buf) as u32) } == 0 {
+        return false;
+    }
+    buf[0] == 2 && (buf[1] & 0xffff) == u32::from(b'\\')
 }
 
 /// The volume a side is on (serial, label, file system), its free bytes and the folder's own
