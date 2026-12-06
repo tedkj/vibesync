@@ -3623,7 +3623,7 @@ impl SideHold {
         if self.store_ident.is_none() || folder_ident(&f) != self.store_ident {
             return;
         }
-        let d = FILE_DISPOSITION_INFO { DeleteFile: true };
+        let d = FILE_DISPOSITION_INFO { DeleteFile: 1 };
         // SAFETY: a handle opened with delete access, a struct of the size given (a folder that is
         // not empty is refused by Windows and stays).
         unsafe { SetFileInformationByHandle(f.as_raw_handle() as _, 4, (&d as *const FILE_DISPOSITION_INFO).cast(), std::mem::size_of_val(&d) as u32) };

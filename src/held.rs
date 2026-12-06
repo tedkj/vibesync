@@ -168,7 +168,7 @@ fn dispose(f: &File) -> io::Result<()> {
     // A file system without the extended form (FAT, some shares): read-only cleared, then the
     // plain delete.
     let plain = || {
-        let d = FILE_DISPOSITION_INFORMATION { DeleteFile: true };
+        let d = FILE_DISPOSITION_INFORMATION { DeleteFile: 1 };
         // SAFETY: as above.
         let mut io: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
         unsafe { NtSetInformationFile(raw(f), &mut io, (&d as *const FILE_DISPOSITION_INFORMATION).cast(), std::mem::size_of_val(&d) as u32, FileDispositionInformation) }
