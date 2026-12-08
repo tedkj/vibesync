@@ -52,6 +52,9 @@ pub fn wide_path(p: &Path) -> Vec<u16> {
 pub fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
     use windows_sys::Win32::System::Com::CoTaskMemFree;
     use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
+    // SAFETY: `id` is a valid GUID reference for the call and `p` an out-pointer. On success
+    // Windows hands back a NUL-ended string, read only up to its NUL; CoTaskMemFree then frees it
+    // once (on failure `p` is null or Windows' own allocation, and freeing either is allowed).
     unsafe {
         let mut p: windows_sys::core::PWSTR = std::ptr::null_mut();
         let ok = SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut p) == 0;
@@ -150,11 +153,13 @@ pub fn explorer_arg(path: &Path, select: bool) -> Result<std::ffi::OsString, Str
 fn short_name(p: &Path) -> Option<Vec<u16>> {
     use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
     let w = wide_path(p);
+    // SAFETY: a NUL-ended path alive for the call; a null buffer of length 0 only asks the size.
     let n = unsafe { GetShortPathNameW(w.as_ptr(), std::ptr::null_mut(), 0) };
     if n == 0 {
         return None;
     }
     let mut buf = vec![0u16; n as usize];
+    // SAFETY: the same path; a buffer of exactly `n` units, and `n` passed as its length.
     let got = unsafe { GetShortPathNameW(w.as_ptr(), buf.as_mut_ptr(), n) };
     (got > 0 && got < n).then(|| buf[..got as usize].to_vec())
 }
@@ -166,6 +171,9 @@ fn shell_open(target: &str) -> Result<(), String> {
     use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let file = wide(target);
+    // SAFETY: COM is set up on this thread for the shell (and left so, as ShellExecuteEx expects);
+    // the struct is zeroed with cbSize set to its own size; lpFile points at the NUL-ended `file`,
+    // which outlives the call.
     unsafe {
         CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
         let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
@@ -188,6 +196,10 @@ pub fn copy_text(text: &str) -> Result<(), String> {
     use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
     let w = wide(&clipboard_text(text));
     let fail = |what: &str| format!("Could not copy ({what}): {}", std::io::Error::last_os_error());
+    // SAFETY: the clipboard is opened before any other call and closed once on every path after
+    // it opened. The global block is `w.len() * 2` bytes, locked before the copy of exactly
+    // `w.len()` units into it and unlocked after; it is freed only while it is still ours (the
+    // clipboard owns it once SetClipboardData succeeds).
     unsafe {
         // Another program (a clipboard manager) may hold it for a moment: a few short tries.
         let mut open = OpenClipboard(std::ptr::null_mut()) != 0;
@@ -242,6 +254,8 @@ pub fn system_dark() -> bool {
     let value = wide("AppsUseLightTheme");
     let mut data: u32 = 1;
     let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: NUL-ended key and value names alive for the call; RRF_RT_REG_DWORD lets Windows
+    // write only a DWORD, into `data`, whose size `size` gives.
     let r = unsafe {
         RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&mut data as *mut u32).cast(), &mut size)
     };

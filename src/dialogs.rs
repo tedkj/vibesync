@@ -52,7 +52,13 @@ const FOS_PICKFOLDERS: u32 = 0x20;
 const FOS_FORCEFILESYSTEM: u32 = 0x40;
 const FOS_PATHMUSTEXIST: u32 = 0x800;
 
+/// A COM object's vtable, read as `T`.
+///
+/// # Safety
+/// `p` must be a live COM interface pointer whose vtable starts with the layout of `T`, and the
+/// reference must not be used after the object is released (the `'static` is only that long).
 unsafe fn vtbl<T>(p: Raw) -> &'static T {
+    // SAFETY: the caller's contract above: the object's first field points at its vtable.
     unsafe { &**(p as *mut *const T) }
 }
 
@@ -60,6 +66,8 @@ fn item_for(path: &Path) -> Option<Raw> {
     use windows_sys::Win32::UI::Shell::SHCreateItemFromParsingName;
     let w = crate::host::wide_path(path);
     let mut item: Raw = std::ptr::null_mut();
+    // SAFETY: a NUL-ended path alive for the call, a static IID and an out-pointer. On success the
+    // caller owns the one reference handed back and releases it.
     let hr = unsafe { SHCreateItemFromParsingName(w.as_ptr(), std::ptr::null_mut(), &IID_ISHELLITEM, &mut item) };
     if hr >= 0 && !item.is_null() { Some(item) } else { None }
 }
@@ -68,6 +76,11 @@ fn item_for(path: &Path) -> Option<Raw> {
 fn run(owner: HWND, save: bool, title: &str, start: Option<&Path>, name: &str) -> Option<PathBuf> {
     use windows_sys::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
     use windows_sys::Win32::UI::Shell::{FileOpenDialog, FileSaveDialog, SIGDN_FILESYSPATH};
+    // SAFETY: this is a thread of its own, so COM is set up here and taken down once at the end.
+    // The dialog is used only after CoCreateInstance succeeded with a non-null pointer, through a
+    // vtable laid out in IFileDialog's order, and released once; each shell item is released
+    // once after its last use. Every string handed in is NUL-ended and alive for its call. The
+    // result's path is read only up to its NUL and freed once with CoTaskMemFree.
     unsafe {
         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
         let mut dlg: Raw = std::ptr::null_mut();
@@ -128,6 +141,7 @@ pub fn local_start(start: Option<PathBuf>) -> Option<PathBuf> {
         return None;
     }
     let root = crate::host::wide(&format!("{}:\\", b[0] as char));
+    // SAFETY: a NUL-ended root path alive for the call; the call only reads it.
     matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, DRIVE_REMOVABLE | DRIVE_FIXED | DRIVE_RAMDISK).then_some(p)
 }
 

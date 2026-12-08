@@ -12,6 +12,20 @@ old version, a sync that would remove or replace a large part of a folder asks o
 file changed on both sides is never settled for you. It is written in Rust with a native Slint
 interface, with no browser engine inside: one small exe.
 
+A pair cannot be saved with a folder where a sync would reach Windows' files or VibeSync's own:
+the root of the drive Windows is on (`C:\`), your user folder or any folder above it (such as
+`C:\Users`), Windows, Program Files, or VibeSync's own data folders (a folder that holds them or is
+inside them too). A folder inside your user folder, such as Documents, is fine, and so is the root
+of any other drive. The check follows links and subst drives to the real folder. A pair saved
+before this rule still opens and syncs, and shows a warning in its settings and when it is
+compared.
+
+Compare by "Size and time" counts two files as the same when they have the same size and their
+modified times are at most 2 seconds apart (FAT, exFAT and many NAS keep times in 2-second steps).
+A two-way pair also compares each side with how it was after the last sync, so an edit made since
+then is seen. Mirror and Update do not: there a same-size edit made within 2 seconds of the other
+side's time looks the same, and only Compare by "Content" catches it.
+
 ## What it keeps on your PC
 
 - Your folder pairs in `%APPDATA%\com.tedkj.vibesync`, and what each pair looked like after its
@@ -19,14 +33,23 @@ interface, with no browser engine inside: one small exe.
   new one).
 - Old versions of the files a sync replaced or removed, in a `.vibesync` folder inside each synced
   folder.
-- The installer adds a Start menu shortcut and an entry in Installed apps. Uninstalling removes the
-  app and leaves your pairs and old versions where they are.
+- The installer adds a Start menu shortcut and an entry in Installed apps. Uninstalling removes
+  `VibeSync.exe`, `VibeSync-cli.exe`, the uninstaller, the licence files, the shortcut, the install
+  folder (by default `%LOCALAPPDATA%\Programs\VibeSync`) when nothing else is left in it, and the
+  Installed apps entry (`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\VibeSync`). It
+  leaves your pairs in `%APPDATA%\com.tedkj.vibesync`, the last-sync state and the command line's
+  plans and runs in `%LOCALAPPDATA%\com.tedkj.vibesync`, and each folder's `.vibesync` with its old
+  versions. Delete those yourself to remove everything.
 
 ## What it connects to
 
 Nothing on its own. The folders you sync may be on a network share, and when you press About's
 "Check this install" it fetches VibeSync's signed release list from getvibeware.com to compare your
 install with it.
+
+The check of the files' signatures stays offline, so it does not ask whether the signing
+certificate was revoked. It compares each file with the signed release list instead. An old copy
+of that list can hide that a newer version exists. It cannot make a changed file pass.
 
 ## From a script or an AI agent
 
@@ -68,7 +91,7 @@ about in the window before everything is copied back into it; here its plan is n
 | `help` | Every command, option, default, example and result field |
 | `version` | The app, its version, the contract version (2) and `elevated` |
 | `pairs [--limit 100]` | Your saved pairs: both folders exactly as saved, mode, compare method, what is left out, how long old versions are kept, the last sync's result, and whether a sync of it is under way right now (a lock file a power cut left behind reads as one until the window syncs that pair once); neither folder is opened |
-| `add-pair <left> <right> [--name] [--mode] [--compare] [--exclude <pattern>]... [--include <pattern>]... [--developer] [--keep-days 7\|30\|90\|0] [--compare-on-open on\|off]` | A new pair, as the window's New pair dialog saves it, with the dialog's own checks (the folders there, not one inside the other, no other pair of that name or those folders) |
+| `add-pair <left> <right> [--name] [--mode] [--compare] [--exclude <pattern>]... [--include <pattern>]... [--developer] [--keep-days 7\|30\|90\|0] [--compare-on-open on\|off]` | A new pair, as the window's New pair dialog saves it, with the dialog's own checks (the folders there, not one inside the other, none of the folders a pair cannot use (above), no other pair of that name or those folders) |
 | `edit-pair <pair> [--name] [--left] [--right] [--mode] [--compare] [--exclude ...] [--include ...] [--developer] [--keep-days] [--compare-on-open]` | Changes what is given, as the pair settings and the header's menus do; other folders make the next sync a first sync |
 | `remove-pair <pair>` | Removes the pair, as the window's Remove does: both folders and their old versions stay exactly as they are |
 | `plan <pair> [--mode two-way\|mirror\|update] [--compare time\|content] [--conflicts skip\|keep-left\|keep-right\|keep-both] [--set <path>=<action>]... [--sync-anyway] [--entries 2000000] [--all] [--limit 1000] [--max 110s]` | The preview: what a sync would do now, row by row, with its conflicts, totals, each side's disk and free space, and the safety stop's verdict; nothing in either folder is changed; a ready plan gets a `plan_id` (kept 30 days) |
@@ -225,12 +248,19 @@ window first. It takes the window's per-pair lock only while its own `apply` syn
 starts a program other than its own background copy (`start plan`, `start apply`) and never checks
 for updates. `VibeSync.exe` itself is unchanged.
 
+A background run (`start plan`, `start apply`) leaves the terminal's job when the job allows it,
+so it keeps running after the terminal closes. `stop <run>` ends it. With
+`--out <file> --overwrite`, the old file is gone once the run starts.
+
+`cli_guard.rs`, `cli_core.rs` and `cli_runs.rs` in `src/` are the same files in every VibeWare app,
+byte for byte. Not every app uses every part of them.
+
 ## Download
 
 Get the installer from [Releases](https://github.com/tedkj/vibesync/releases) or from
 [getvibeware.com](https://getvibeware.com). It installs for your user only, without admin rights.
-The installer, VibeSync.exe and its uninstaller are code signed by "Open Source Developer Ted
-Kenneth Johansen" (right-click the file, Properties, Digital Signatures). The certificate is new, so
+The installer, VibeSync.exe, VibeSync-cli.exe and the uninstaller are code signed by "Open Source
+Developer Ted Kenneth Johansen" (right-click the file, Properties, Digital Signatures). The certificate is new, so
 Windows SmartScreen may still warn before it runs. Compare the installer's SHA-256 with the one in
 `SHA256SUMS.txt` on the release page:
 
@@ -238,9 +268,13 @@ Windows SmartScreen may still warn before it runs. Compare the installer's SHA-2
 Get-FileHash .\VibeSync_0.2.2-preview_x64-setup.exe
 ```
 
+Builds are not reproducible yet. The hash and the signature show that your download is the
+published file. They do not show that it was built from this source.
+
 ## Building from source
 
-You need a current stable Rust toolchain on Windows (the MSVC target).
+You need Rust on Windows (the MSVC target). `rust-toolchain.toml` pins Rust 1.99.1, and rustup
+picks it up by itself.
 
 ```sh
 cargo build --release --locked
@@ -248,6 +282,13 @@ cargo build --release --locked
 
 The app is then at `target\release\vibesync.exe`. Slint is used as published
 (`vendor/README.md` says why the patched copy it once carried is gone).
+
+The test suites are kept out of this repository. Comments in the code that name a file under
+`tests/` refer to them. Short codes in comments, such as RAB-3, and mentions of SPEC or DECISIONS
+point to the author's own notes, which are not published.
+
+`cargo audit` reports 0 vulnerabilities, and a handful of "unmaintained" notices for crates that
+the UI toolkit (Slint) pulls in. Those have no fixed version upstream yet.
 
 ### Building the installer
 
