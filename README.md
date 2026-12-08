@@ -145,7 +145,7 @@ them), trimmed where it says `...`:
 > VibeSync-cli.exe plan Work
 {
   "app": "vibesync",
-  "version": "0.2.2-preview",
+  "version": "0.2.3",
   "contract": 2,
   "elevated": false,
   "command": "plan",
@@ -265,7 +265,7 @@ Windows SmartScreen may still warn before it runs. Compare the installer's SHA-2
 `SHA256SUMS.txt` on the release page:
 
 ```powershell
-Get-FileHash .\VibeSync_0.2.2-preview_x64-setup.exe
+Get-FileHash .\VibeSync_0.2.3_x64-setup.exe
 ```
 
 Builds are not reproducible yet. The hash and the signature show that your download is the
