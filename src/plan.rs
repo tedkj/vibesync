@@ -383,7 +383,7 @@ pub fn same_time(a: u64, b: u64) -> bool {
 /// record was read back from that side (the compare's listing, or the copy's own stat after it
 /// was stamped and put in place), so a file nobody touched lists the very same size and time. A
 /// same-size edit a second after a sync must read as changed; a time that differs for any other
-/// reason only asks more (a conflict or the cross-side compare), it never loses an edit.
+/// reason only costs more (a copy of that side, or a conflict), it never loses an edit.
 fn same_meta(e: &Item, m: &Meta) -> bool {
     e.size == m.size && e.mtime == m.mtime
 }
@@ -510,11 +510,23 @@ fn decide(l: Option<&Item>, r: Option<&Item>, rec: Option<&crate::state::Rec>, r
         (Some(File), Some(File)) => {
             let (a, b) = (l.unwrap(), r.unwrap());
             let rec_file = rec.filter(|x| !x.dir);
+            // Exactly one side differs from its own record. By time, "within 2 s of the other side"
+            // cannot tell a same-size edit made just after a sync from the file as it was, so the
+            // changed side goes across; called the same, the next sync would record the edit as in
+            // sync and a later edit on the other side would copy over it.
+            let one_changed = two && rec_file.is_some() && (ls == St::Changed) != (rs == St::Changed);
             if two && rec_file.is_some() && ls == St::Unchanged && rs == St::Unchanged {
                 Dec::new(Shape::FileBoth, Why::Same, Action::Same)
             } else {
                 match equal(a, b) {
                     Err(e) => return Some(Dec::special(format!("Could not compare the contents: {}.", crate::copy::describe(&e)), false)),
+                    Ok(true) if one_changed && opt.compare == Compare::Time => {
+                        if ls == St::Changed {
+                            Dec::new(Shape::FileBoth, Why::ChangedLeft, Action::CopyRight)
+                        } else {
+                            Dec::new(Shape::FileBoth, Why::ChangedRight, Action::CopyLeft)
+                        }
+                    }
                     Ok(true) => Dec::new(Shape::FileBoth, Why::Same, Action::Same),
                     Ok(false) => match opt.mode {
                         Mode::TwoWay => match (rec_file, ls, rs) {
