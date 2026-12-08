@@ -143,6 +143,117 @@ pub struct Probe {
     /// The side that is inside the other by another way to it (a junction, a subst or mapped
     /// drive), which `within` cannot see from the spellings.
     pub nested: Option<Side>,
+    /// Each side's real folder (links and subst drives followed) when it is one a pair may not
+    /// use (`Off`), which the spelling alone may not show.
+    pub off: [Option<Kept>; 2],
+}
+
+// ---------- folders a pair may never sync ----------
+
+/// Why a folder may not be a side of a pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    /// The root of the drive Windows is on.
+    SystemRoot,
+    /// The user profile folder, or a folder above it.
+    Profile,
+    /// Windows or Program Files, or inside them.
+    System,
+    /// VibeSync's own data: that folder, one that holds it, or one inside it.
+    OwnData,
+}
+
+impl Kept {
+    /// The problem, said plainly (`w`: "left" or "right").
+    fn what(self, w: &str) -> String {
+        match self {
+            Kept::SystemRoot => format!("The {w} folder is the whole Windows drive."),
+            Kept::Profile => format!("The {w} folder is your user folder or a folder above it."),
+            Kept::System => format!("The {w} folder is in Windows or Program Files."),
+            Kept::OwnData => format!("The {w} folder is VibeSync's own data folder, holds it or is inside it."),
+        }
+    }
+
+    /// Why a new pair cannot be saved with it, and what to do instead.
+    pub fn refusal(self, side: Side) -> String {
+        let advice = match self {
+            Kept::SystemRoot => "A sync there would reach Windows' own files. Choose a folder on that drive instead.",
+            Kept::Profile => "It holds Windows' settings for your account. Choose a folder inside it instead, such as Documents or Pictures.",
+            Kept::System => "Those hold Windows and your programs. Choose another folder.",
+            Kept::OwnData => "A sync there would change VibeSync's own files. Choose another folder.",
+        };
+        format!("{} {advice}", self.what(side_name(side)))
+    }
+
+    /// What a pair saved before such folders were refused is told: it still syncs.
+    pub fn warning(self, side: Side) -> String {
+        format!("{} This pair was saved before VibeSync refused such folders. It still syncs, but another folder is safer.", self.what(side_name(side)))
+    }
+}
+
+/// The folders a pair may never use, as Windows names them (known folders, never environment
+/// variables, which any program running as the person can change), and VibeSync's own data
+/// folders. Other drive roots stay allowed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Off {
+    /// The root of the drive Windows is on (`C:\`).
+    pub system_root: Option<PathBuf>,
+    /// The user profile folder: it and everything above it.
+    pub profile: Option<PathBuf>,
+    /// Windows and Program Files: they and everything inside them.
+    pub system: Vec<PathBuf>,
+    /// VibeSync's own data folders: they, what holds them and what is inside them.
+    pub own: Vec<PathBuf>,
+}
+
+impl Off {
+    /// This PC's folders (known folders, not verified, so a redirected one is never contacted)
+    /// and the app's own data folders `own`.
+    pub fn for_this_pc(own: Vec<PathBuf>) -> Off {
+        use windows_sys::Win32::UI::Shell::{FOLDERID_Profile, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX64, FOLDERID_ProgramFilesX86, FOLDERID_Windows};
+        let known = crate::host::known_folder_unverified;
+        let windows = known(&FOLDERID_Windows);
+        let system_root = windows.as_deref().map(|w| crate::scan::root_of(&plain(w)));
+        let system = [FOLDERID_Windows, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86, FOLDERID_ProgramFilesX64].iter().filter_map(known).collect();
+        Off { system_root, profile: known(&FOLDERID_Profile), system, own }
+    }
+
+    /// Why `folder` may not be a side (by its text, letter case ignored); None when it may.
+    pub fn kept(&self, folder: &Path) -> Option<Kept> {
+        let f = plain(folder);
+        if f.as_os_str().is_empty() {
+            return None;
+        }
+        let same = |a: &Path, b: &Path| within(a, b) && within(b, a);
+        if self.system_root.as_deref().is_some_and(|r| same(&f, &plain(r))) {
+            return Some(Kept::SystemRoot);
+        }
+        if self.profile.as_deref().is_some_and(|p| within(&plain(p), &f)) {
+            return Some(Kept::Profile);
+        }
+        if self.system.iter().any(|s| within(&f, &plain(s))) {
+            return Some(Kept::System);
+        }
+        if self.own.iter().any(|o| within(&f, &plain(o)) || within(&plain(o), &f)) {
+            return Some(Kept::OwnData);
+        }
+        None
+    }
+}
+
+/// A path without the verbatim prefix (`\\?\C:\x` -> `C:\x`, `\\?\UNC\s\x` -> `\\s\x`) and
+/// without a trailing backslash past a drive root, for comparing by text.
+fn plain(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    let s = if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        s.into_owned()
+    };
+    let t = s.trim_end_matches('\\');
+    PathBuf::from(if t.len() == 2 && t.ends_with(':') { format!("{t}\\") } else { t.to_string() })
 }
 
 pub fn look(path: &Path) -> Found {
@@ -155,7 +266,9 @@ pub fn look(path: &Path) -> Found {
     }
 }
 
-pub fn probe(left: &Path, right: &Path) -> Probe {
+/// Look at both folders; `off`: the folders a pair may not use, matched against where each side
+/// really is (links and subst drives followed).
+pub fn probe(left: &Path, right: &Path, off: &Off) -> Probe {
     let (l, r) = (look(left), look(right));
     let one_folder = l == Found::Yes
         && r == Found::Yes
@@ -164,7 +277,8 @@ pub fn probe(left: &Path, right: &Path) -> Probe {
             _ => false,
         };
     let nested = if l == Found::Yes && r == Found::Yes && !one_folder { nested(left, right) } else { None };
-    Probe { left: l, right: r, one_folder, nested }
+    let real_off = |found: Found, p: &Path| (found == Found::Yes).then(|| std::fs::canonicalize(crate::scan::long(p)).ok()).flatten().and_then(|real| off.kept(&real));
+    Probe { left: l, right: r, one_folder, nested, off: [real_off(l, left), real_off(r, right)] }
 }
 
 /// Is one folder inside the other however it is spelled? Each path is resolved first
@@ -203,6 +317,10 @@ pub fn nested_error(inner: Side) -> String {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Check {
     pub errors: Vec<String>,
+    /// Said, but Save stays possible: a saved pair's folder that a new pair could not use.
+    pub warnings: Vec<String>,
+    /// The first folder refused as one a pair may not use (its words are in `errors`).
+    pub kept: Option<Kept>,
 }
 
 impl Check {
@@ -213,8 +331,9 @@ impl Check {
 
 /// Everything that can be told before Save. `probe`: the folders as found on disk, None while
 /// that is not known yet (nothing about them is said then; the caller treats the pair as not
-/// ready). Never touches the disk itself.
-pub fn check(p: &Pair, others: &[Pair], probe: Option<&Probe>) -> Check {
+/// ready). `off`: the folders a pair may not use; a pair already saved with the same folders
+/// (same id) is only warned, so it still opens, saves and syncs. Never touches the disk itself.
+pub fn check(p: &Pair, others: &[Pair], probe: Option<&Probe>, off: &Off) -> Check {
     let mut c = Check::default();
     if p.left.as_os_str().is_empty() {
         c.errors.push("Choose the left folder.".into());
@@ -237,12 +356,23 @@ pub fn check(p: &Pair, others: &[Pair], probe: Option<&Probe>) -> Check {
         c.errors.push("The left folder is inside the right one: a sync would copy it into itself.".into());
         return c;
     }
+    let same = |a: &Path, b: &Path| within(a, b) && within(b, a);
+    let saved = others.iter().any(|o| o.id == p.id && same(&o.left, &p.left) && same(&o.right, &p.right));
+    for (i, side) in [Side::Left, Side::Right].into_iter().enumerate() {
+        if let Some(k) = off.kept(p.root(side)).or_else(|| probe.and_then(|pr| pr.off[i])) {
+            if saved {
+                c.warnings.push(k.warning(side));
+            } else {
+                c.errors.push(k.refusal(side));
+                c.kept = c.kept.or(Some(k));
+            }
+        }
+    }
     let name = p.name.trim();
     if name.is_empty() {
         c.errors.push("Give the pair a name.".into());
     }
     for o in others.iter().filter(|o| o.id != p.id) {
-        let same = |a: &Path, b: &Path| within(a, b) && within(b, a);
         if (same(&o.left, &p.left) && same(&o.right, &p.right)) || (same(&o.left, &p.right) && same(&o.right, &p.left)) {
             c.errors.push(format!("{} already syncs these two folders.", o.name));
         }

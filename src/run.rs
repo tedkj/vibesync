@@ -13,7 +13,7 @@ use crate::copy::{self, Stat, describe, is_cancelled, is_disk_full, is_locked};
 use crate::exclude::{Exclusions, fold};
 use crate::format::{count, files};
 use crate::pair::{self, Last, Outcome, Pair};
-use crate::plan::{self, Action, Bytes, Compare, Ent, Item, Kind, Meta, Mode, NoBytes, Options, Plan, Shape, Side, Tree};
+use crate::plan::{self, Action, Bytes, Compare, Ent, Hold, Item, Kind, Meta, Mode, NoBytes, Options, Plan, Shape, Side, Tree};
 use crate::held::{self, leaf};
 use crate::scan::{FsTree, Pinned, at, is_dir, long, pin, pin_parents, reachable};
 use crate::state::{self, NONE, Rec, State};
@@ -169,12 +169,22 @@ pub fn compare(p: &Pair, data: &Path, ctl: &Control) -> Result<Compared, String>
     }
     // Checked again here (a pair saved before the pair dialog looked, a junction made since): a
     // folder synced into itself would nest one level deeper at every sync.
-    let pr = pair::probe(&p.left, &p.right);
+    // A folder a new pair could not use (a pair saved before that rule) is said, never refused.
+    let off = pair::Off::for_this_pc({
+        let paths = crate::host::paths_unverified();
+        vec![paths.config, paths.local_data]
+    });
+    let pr = pair::probe(&p.left, &p.right, &off);
     if let Some(why) = if pr.one_folder { Some(pair::ONE_FOLDER.to_string()) } else { pr.nested.map(pair::nested_error) } {
         return Err(format!("{why} Nothing was compared; change the pair's folders."));
     }
     let path = state::path(data);
     let mut notes = Vec::new();
+    for (i, side) in [Side::Left, Side::Right].into_iter().enumerate() {
+        if let Some(k) = off.kept(p.root(side)).or(pr.off[i]) {
+            notes.push(k.warning(side));
+        }
+    }
     let mut st = None;
     // The generation the sync will check: the very state this compare read (one way, the file
     // as it is: a one-way plan does not use it, but a two-way sync in between still counts).
@@ -345,6 +355,10 @@ pub struct Request<'a> {
     pub zone: &'a dyn Zone,
     /// Unix seconds (the old versions' folder is named by it).
     pub now: i64,
+    /// The safety stop's numbers the person said "sync anyway" to (the window's question, the
+    /// command line's --sync-anyway); None: nothing. A plan the safety stop holds at more than
+    /// that is refused before anything is written, whoever calls the engine.
+    pub anyway: Option<Hold>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -393,6 +407,8 @@ pub enum Refused {
     MarkerUnreadable(Side),
     /// A side's marker could not be written.
     CannotWrite(Side),
+    /// The safety stop holds the plan, and nobody said "sync anyway" to that much (`Request::anyway`).
+    SafetyStop(Hold),
 }
 
 #[derive(Debug, PartialEq)]
@@ -412,6 +428,14 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
         rep.refused = Some(why);
     };
     ctl.set(|l| *l = Live { phase: Phase::Starting, ..Live::default() });
+    // The safety stop, in the engine itself: the window and the command line ask first, but a plan
+    // it holds never runs on a caller's word alone.
+    if let Some(now) = req.plan.check()
+        && !req.anyway.is_some_and(|a| a.covers(&now))
+    {
+        refuse(&mut rep, "The safety stop holds this sync: it would remove or replace a large share of a folder's files. Nothing was changed; check the preview and choose Sync anyway if it is right.".into(), Refused::SafetyStop(now));
+        return rep;
+    }
     for side in [Side::Left, Side::Right] {
         if !is_dir(p.root(side)) {
             let connected = reachable(p.root(side));
@@ -530,9 +554,14 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
         done_files: 0,
         done_bytes: 0,
     };
-    // Leftover temp copies of an interrupted sync: into old versions (never simply deleted).
+    // Leftover temp copies of an interrupted sync: into old versions (never simply deleted). Only
+    // on the sides this sync writes (never the one-way source) and only this pair's own; any other
+    // name of that shape is left where it is.
     for (side, rel) in &req.plan.temps {
-        let _ = x.aside(*side, rel);
+        let name = rel.rsplit('\\').next().unwrap_or(rel);
+        if sides.contains(side) && plan::is_own_temp(name, &p.id) {
+            let _ = x.aside(*side, rel);
+        }
     }
     let n = req.plan.rows.len();
     for i in 0..n {
@@ -603,8 +632,9 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
     let _ = pair::save_last(req.data, &Last { when: req.now, outcome: rep.outcome, line: rep.message.clone() });
     if !lost {
         ctl.set(|l| l.phase = Phase::Tidying);
+        // Old versions pruned only on the sides this sync writes: the one-way source stays unwritten.
         let mut left = Vec::new();
-        for side in [Side::Left, Side::Right] {
+        for &side in sides {
             left.extend(versions::prune(p.root(side), &p.id, p.keep_days, today, &|| ctl.cancelled()).left);
         }
         if !left.is_empty() {

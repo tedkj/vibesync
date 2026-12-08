@@ -34,8 +34,7 @@ pub const TEMP_SUFFIX: &str = ".vstmp";
 pub fn temp_name(name: &std::ffi::OsStr, pair_id: &str) -> std::ffi::OsString {
     use std::hash::{Hash, Hasher};
     use std::os::windows::ffi::OsStrExt;
-    let tok: String = pair_id.chars().filter(|c| c.is_ascii_hexdigit()).chain(std::iter::repeat('0')).take(6).collect();
-    let tail = format!(".{}{TEMP_SUFFIX}", tok.to_ascii_lowercase());
+    let tail = format!(".{}{TEMP_SUFFIX}", temp_token(pair_id));
     if name.encode_wide().count() + tail.len() > 255 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         name.hash(&mut h);
@@ -44,6 +43,19 @@ pub fn temp_name(name: &std::ffi::OsStr, pair_id: &str) -> std::ffi::OsString {
     let mut t = name.to_owned();
     t.push(tail);
     t
+}
+
+/// The six hex digits a pair's temp names carry (lower case).
+fn temp_token(pair_id: &str) -> String {
+    pair_id.chars().filter(|c| c.is_ascii_hexdigit()).chain(std::iter::repeat('0')).take(6).collect::<String>().to_ascii_lowercase()
+}
+
+/// One of this pair's own temp names (`is_temp` with the pair's token): only such a leftover is
+/// ever moved aside. Another pair's, or a person's own file that merely looks like one, is left
+/// where it is (the compare still never syncs it).
+pub fn is_own_temp(name: &str, pair_id: &str) -> bool {
+    let b = name.as_bytes();
+    is_temp(name) && b[b.len() - 12..b.len() - 6].eq_ignore_ascii_case(temp_token(pair_id).as_bytes())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -341,7 +353,8 @@ pub struct Plan {
     pub left_bytes: u64,
     pub right_files: u64,
     pub right_bytes: u64,
-    /// Our leftover temp copies (an interrupted sync's): deleted at the next sync.
+    /// Names of a temp copy's shape (an interrupted sync's leftovers, any pair's): never compared.
+    /// The sync moves to old versions only its own pair's, on the sides it writes.
     pub temps: Vec<(Side, String)>,
     /// The right's own name where it differs from the left's in letter case.
     pub other_names: HashMap<u32, Box<str>>,
@@ -366,8 +379,13 @@ pub fn same_time(a: u64, b: u64) -> bool {
     a.abs_diff(b) <= TIME_TOLERANCE
 }
 
+/// A side's entry against its own record of that same side: exact, no 2 s slack. Each side's
+/// record was read back from that side (the compare's listing, or the copy's own stat after it
+/// was stamped and put in place), so a file nobody touched lists the very same size and time. A
+/// same-size edit a second after a sync must read as changed; a time that differs for any other
+/// reason only asks more (a conflict or the cross-side compare), it never loses an edit.
 fn same_meta(e: &Item, m: &Meta) -> bool {
-    e.size == m.size && same_time(e.mtime, m.mtime)
+    e.size == m.size && e.mtime == m.mtime
 }
 
 /// Never compared, copied or removed, whatever the exclusions say: our own folder, a drive's
@@ -838,7 +856,8 @@ fn find_moves(p: &mut Plan) {
             let (ti, si) = (t[0], s[0]);
             let m = p.old.recs[p.rows[si as usize].rec as usize].meta(side);
             let e = p.rows[ti as usize].ent(side).unwrap();
-            if e.size != m.size || !same_time(e.mtime, m.mtime) {
+            // Exact, as in `st`: a move plus a same-size edit within 2 s is not the same file.
+            if e.size != m.size || e.mtime != m.mtime {
                 continue;
             }
             let (why, act) = match side {
@@ -899,6 +918,19 @@ pub const PERCENT_FLOOR: u64 = 20;
 pub struct Hold {
     pub left: Option<(u64, u64)>,
     pub right: Option<(u64, u64)>,
+}
+
+impl Hold {
+    /// `now` holds at no more than this on each side (a side that did not hold here must not
+    /// hold in `now`).
+    pub fn covers(&self, now: &Hold) -> bool {
+        let within = |bound: Option<(u64, u64)>, now: Option<(u64, u64)>| match (bound, now) {
+            (_, None) => true,
+            (None, Some(_)) => false,
+            (Some(b), Some(n)) => n.0 <= b.0 && n.1 <= b.1,
+        };
+        within(self.left, now.left) && within(self.right, now.right)
+    }
 }
 
 impl Plan {

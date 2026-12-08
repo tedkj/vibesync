@@ -280,7 +280,7 @@ const VERSIONS: Cmd = Cmd {
 const PAIR_RESULT: &str = "summary (the pair's name, cleaned, and what changed; never a path), pair { id, name, left, right (exactly as saved), mode (mode_values), compare (compare_values), exclusions [ as saved ], keep_days, compare_on_open }, changed [ the settings that changed: name, left, right, mode, compare, exclusions, keep_days, compare_on_open ] (edit-pair), first_sync_next (edit-pair: a folder changed, so the pair's last-sync state and last result were taken away, as the window does: a two-way pair's next sync is a first sync, which removes nothing; a mirror's next sync still removes on the right what the left lacks).";
 
 const PAIR_NOTES: &[&str] = &[
-    "Refused, nothing saved: pair_check (the window's own check of the pair says no: error.detail has its words), same_folder, nested (one folder inside the other, also by a link), name_taken, pair_exists (another pair syncs these two folders), side_missing, not_connected, side_link (a folder's path goes through a link, which the command line never follows), the path rule's words for a folder (a share is taken on a server one of the saved pairs names or with a drive letter mapped to it), pairs_damaged, pairs_unreadable, syncing (the pair is being synced right now), busy (state pairs_busy: another VibeSync-cli.exe is changing the pairs), link or another own-folder word (edit-pair: the pair's own data folder, where its old state is taken away first, is not a plain folder of VibeSync's).",
+    "Refused, nothing saved: pair_check (the window's own check of the pair says no: error.detail has its words), same_folder, nested (one folder inside the other, also by a link), system_folder (a folder that is the Windows drive's root, your user folder or one above it, or in Windows or Program Files; other drive roots are fine; a pair saved before this rule keeps its folders), own_folder (a folder that is, holds or is inside VibeSync's own data folder), name_taken, pair_exists (another pair syncs these two folders), side_missing, not_connected, side_link (a folder's path goes through a link, which the command line never follows), the path rule's words for a folder (a share is taken on a server one of the saved pairs names or with a drive letter mapped to it), pairs_damaged, pairs_unreadable, syncing (the pair is being synced right now), busy (state pairs_busy: another VibeSync-cli.exe is changing the pairs), link or another own-folder word (edit-pair: the pair's own data folder, where its old state is taken away first, is not a plain folder of VibeSync's).",
     "The change lands on the list of pairs as it is on disk right now (another VibeSync's changes stay), as the window's own save does, and pairs.json is written whole or not at all. A VibeSync window that is open keeps its own copy of each pair: the next time the person changes a pair there, the window writes its whole copy of that pair back, which undoes a change made here to that pair, or brings back a pair removed here. Close the window, or open it again, before changing pairs here.",
 ];
 
@@ -1418,11 +1418,18 @@ fn typed_side(path: &Path, side: Side, places: &Saved, s: &Services) -> Result<S
     Ok(at)
 }
 
+/// The folders a pair may not use, as the window's dialog holds them: this PC's known folders and
+/// VibeSync's own data folders.
+fn off_for(s: &Services) -> pair::Off {
+    pair::Off::for_this_pc(vec![s.paths.config.clone(), s.paths.local_data.clone()])
+}
+
 /// The window's own check of a pair before it is saved (`pair::check`, with the folders as found on
 /// disk when they are new: `pair::probe`), its first finding as a code: same_folder, nested,
-/// pair_exists, name_taken, else pair_check with the window's words in detail.
-fn judge_pair(p: &Pair, others: &[Pair], probe: Option<&pair::Probe>) -> Result<(), Failure> {
-    let c = pair::check(p, others, probe);
+/// system_folder, own_folder, pair_exists, name_taken, else pair_check with the window's words in
+/// detail.
+fn judge_pair(p: &Pair, others: &[Pair], probe: Option<&pair::Probe>, s: &Services) -> Result<(), Failure> {
+    let c = pair::check(p, others, probe, &off_for(s));
     if c.ok() {
         return Ok(());
     }
@@ -1433,6 +1440,10 @@ fn judge_pair(p: &Pair, others: &[Pair], probe: Option<&pair::Probe>) -> Result<
         Failure::refused("The pair's two folders are one folder (one path leads to the other), so nothing was saved.", "same_folder")
     } else if let Some(side) = inner {
         Failure::refused("One of the pair's folders is inside the other, so nothing was saved.", "nested").with_items(vec![J::from(side_word(side))])
+    } else if c.kept == Some(pair::Kept::OwnData) {
+        Failure::refused("One of the pair's folders is, holds or is inside VibeSync's own data folder, so nothing was saved.", "own_folder")
+    } else if c.kept.is_some() {
+        Failure::refused("One of the pair's folders is the Windows drive's root, your user folder or one above it, or in Windows or Program Files, so nothing was saved.", "system_folder")
     } else if others.iter().filter(|o| o.id != p.id).any(|o| (same(&o.left, &p.left) && same(&o.right, &p.right)) || (same(&o.left, &p.right) && same(&o.right, &p.left))) {
         Failure::refused("Another pair already syncs these two folders, so nothing was saved.", "pair_exists")
     } else if others.iter().filter(|o| o.id != p.id).any(|o| fold(o.name.trim()) == fold(p.name.trim())) {
@@ -1505,13 +1516,13 @@ fn add_pair_cmd(q: &PairLine, s: &Services) -> Result<J, Failure> {
     };
     // The folders as found on disk, as the dialog looks before Save (their paths checked and walked
     // above: nothing on the way is a link).
-    let probe = pair::probe(l.checked.as_path(), r.checked.as_path());
-    judge_pair(&p, &pairs, Some(&probe))?;
+    let probe = pair::probe(l.checked.as_path(), r.checked.as_path(), &off_for(s));
+    judge_pair(&p, &pairs, Some(&probe), s)?;
     p.id = pair::new_id();
     let q2 = p.clone();
     // Judged again against the list as it is on disk right now.
     change_pairs(s, |list| {
-        judge_pair(&q2, list, Some(&probe))?;
+        judge_pair(&q2, list, Some(&probe), s)?;
         list.push(q2);
         Ok(())
     })?;
@@ -1566,11 +1577,11 @@ fn edit_pair_cmd(q: &PairLine, s: &Services) -> Result<J, Failure> {
     let probe = if moved {
         let l = typed_side(&p.left, Side::Left, &places, s)?;
         let r = typed_side(&p.right, Side::Right, &places, s)?;
-        Some(pair::probe(l.checked.as_path(), r.checked.as_path()))
+        Some(pair::probe(l.checked.as_path(), r.checked.as_path(), &off_for(s)))
     } else {
         None
     };
-    judge_pair(&p, &pairs, probe.as_ref())?;
+    judge_pair(&p, &pairs, probe.as_ref(), s)?;
     // The state is of the old folders (it says so itself, too): it goes first, as the window's
     // dialog takes it away before it saves; a refused forget saves nothing.
     if moved {
@@ -1583,7 +1594,7 @@ fn edit_pair_cmd(q: &PairLine, s: &Services) -> Result<J, Failure> {
     }
     let q2 = p.clone();
     change_pairs(s, |list| {
-        judge_pair(&q2, list, probe.as_ref())?;
+        judge_pair(&q2, list, probe.as_ref(), s)?;
         match list.iter_mut().find(|x| x.id == q2.id) {
             Some(slot) => *slot = q2,
             None => return Err(Failure::new("not_found", "There is no saved pair of that name or id.").with_state("no_such_pair")),
@@ -2505,7 +2516,8 @@ fn build(q: &PlanLine, s: &Services, replay: Option<&Replay>, bounds: &Bounds) -
     }
     // The window's own check before every compare: two paths to one folder, or one inside the other
     // by a link or another path to it.
-    let pr = pair::probe(left.checked.as_path(), right.checked.as_path());
+    // Not the save-time folder rules (`pair::Off`): a saved pair still plans and syncs.
+    let pr = pair::probe(left.checked.as_path(), right.checked.as_path(), &pair::Off::default());
     if pr.one_folder {
         return Err(Failure::refused("The pair's two folders are one folder (one path leads to the other), so nothing was compared.", "same_folder").into());
     }
@@ -3986,7 +3998,7 @@ fn apply_inner(q: &ApplyLine, s: &Services, hooks: &mut Hooks) -> Result<Outcome
     }
     claim.keep = true;
     dev_pause(&s.paths.local_data, "started");
-    let (rep, out, stopped, mut side_moved) = engine_sync(&p, &m, &held_sides, s, hooks, deadline);
+    let (rep, out, stopped, mut side_moved) = engine_sync(&p, &m, &held_sides, pf.anyway, s, hooks, deadline);
     dev_pause(&s.paths.local_data, "outcome");
     // The sides once more: still the folders this apply holds (the holds make anything else
     // impossible; checked all the same, never a warning on an `ok`).
@@ -4030,8 +4042,9 @@ type HeldRoot = (PathBuf, Option<Id>);
 /// state saved, no marker stamped; the fourth value says so), and the row's files must be the
 /// plan's by file id (the engine checks size, time and presence itself): a row whose file is
 /// another is left as `changed` and the sync goes on. The stop is the window's Cancel: between two
-/// files, the state written for what was done.
-fn engine_sync(p: &Pair, m: &Built, holds: &[SideHold; 2], s: &Services, hooks: &Hooks, deadline: Instant) -> (run::Report, Outcomes, Option<&'static str>, bool) {
+/// files, the state written for what was done. `anyway`: the safety stop's numbers the plan was
+/// made with under --sync-anyway (the engine holds the plan to them too).
+fn engine_sync(p: &Pair, m: &Built, holds: &[SideHold; 2], anyway: Option<HoldBound>, s: &Services, hooks: &Hooks, deadline: Instant) -> (run::Report, Outcomes, Option<&'static str>, bool) {
     use std::sync::atomic::{AtomicBool, AtomicUsize};
     let out = Outcomes::new(m.plan.rows.len());
     let mut ctl = Control::default();
@@ -4097,7 +4110,7 @@ fn engine_sync(p: &Pair, m: &Built, holds: &[SideHold; 2], s: &Services, hooks: 
     }
     let data = pair::pair_dir(&s.paths.local_data, &p.id);
     let now = (s.now_ms)().div_euclid(1000);
-    let req = run::Request { pair: p, plan: &m.plan, data: &data, generation: m.b.generation, zone: &*s.zone, now };
+    let req = run::Request { pair: p, plan: &m.plan, data: &data, generation: m.b.generation, zone: &*s.zone, now, anyway: anyway.map(|b| plan::Hold { left: b.left, right: b.right }) };
     let finished = AtomicBool::new(false);
     let why: Mutex<Option<&'static str>> = Mutex::new(None);
     let rep = std::thread::scope(|sc| {
@@ -4189,6 +4202,10 @@ fn refusal_of(r: Option<run::Refused>) -> Failure {
         Some(R::NotCompared(side)) => Failure::new("changed", "A folder of the pair is not the one the plan matched to its state (another drive?), so nothing was synced; make a new plan.").with_state("not_as_compared").with_items(vec![J::from(side_word(side))]),
         Some(R::MarkerUnreadable(side)) => Failure::new("io", "A folder's VibeSync marker could not be read, so nothing was synced.").with_state("marker_unreadable").with_items(vec![J::from(side_word(side))]),
         Some(R::CannotWrite(side)) => Failure::new("io", "A folder of the pair cannot be written to, so nothing was synced.").with_state("cannot_write").with_items(vec![J::from(side_word(side))]),
+        Some(R::SafetyStop(now)) => {
+            let side = |x: Option<(u64, u64)>| x.map_or(J::Null, |(removed, replaced)| obj! { "removed" => removed, "replaced" => replaced });
+            Failure::refused("The safety stop holds this sync at more than the plan was made with (or the plan did not pass it with --sync-anyway), so nothing was synced.", "safety_stop").with_items(vec![obj! { "left" => side(now.left), "right" => side(now.right) }])
+        }
         None => Failure::new("io", "The sync did not start, so nothing was synced."),
     }
 }

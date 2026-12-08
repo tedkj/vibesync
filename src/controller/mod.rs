@@ -831,10 +831,11 @@ impl App {
             return;
         }
         let Some(p) = self.current() else { return };
-        let (plan, generation, n) = {
+        let (plan, generation, n, anyway) = {
             let v = self.view.borrow();
             let s = v.shown.as_ref().unwrap();
-            (s.plan.clone(), s.generation, s.plan.rows.len())
+            // "Sync anyway" was said to this very plan (any change to it takes the yes back).
+            (s.plan.clone(), s.generation, s.plan.rows.len(), if s.hold_ok { s.plan.check() } else { None })
         };
         let out = Arc::new(Outcomes::new(n));
         self.view.borrow_mut().shown.as_mut().unwrap().outcomes = Some(out.clone());
@@ -848,7 +849,7 @@ impl App {
         let data = self.data_dir(&p.id);
         let (zone, now, send) = (self.env.zone.clone(), self.now(), self.sender());
         std::thread::spawn(move || {
-            let req = run::Request { pair: &p, plan: &plan, data: &data, generation, zone: &*zone, now };
+            let req = run::Request { pair: &p, plan: &plan, data: &data, generation, zone: &*zone, now, anyway };
             let report = run::sync(&req, &ctl, &out);
             drop(plan);
             send(Msg::Synced { seq, report });

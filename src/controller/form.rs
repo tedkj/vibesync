@@ -55,6 +55,11 @@ fn probe_key(l: &std::path::Path, r: &std::path::Path) -> String {
 }
 
 impl App {
+    /// The folders a pair may not use: this PC's known folders and VibeSync's own data folders.
+    fn off(&self) -> pair::Off {
+        pair::Off::for_this_pc(vec![self.env.config.clone(), self.env.local.clone()])
+    }
+
     fn with_form<R>(&self, f: impl FnOnce(&Form) -> R) -> Option<R> {
         let ui = self.ui()?;
         let form = ui.global::<Form>();
@@ -223,8 +228,9 @@ impl App {
         }
         let (l, r) = (p.left.clone(), p.right.clone());
         let send = self.sender();
+        let off = self.off();
         std::thread::spawn(move || {
-            let probe = pair::probe(&l, &r);
+            let probe = pair::probe(&l, &r, &off);
             send(Msg::Probed { seq, probe });
         });
     }
@@ -243,10 +249,11 @@ impl App {
             let st = self.form.borrow();
             if st.probe_key == probe_key(&p.left, &p.right) { st.probe } else { None }
         };
-        let c = pair::check(p, &self.pairs.borrow(), probe.as_ref());
+        let c = pair::check(p, &self.pairs.borrow(), probe.as_ref(), &self.off());
         errors.extend(c.errors);
         let both = !p.left.as_os_str().is_empty() && !p.right.as_os_str().is_empty();
         let mut notes: Vec<Note> = errors.iter().map(|e| Note { text: crate::format::shown(e).into(), kind: 2 }).collect();
+        notes.extend(c.warnings.iter().map(|w| Note { text: crate::format::shown(w).into(), kind: 1 }));
         let checking = both && probe.is_none() && errors.is_empty();
         if checking {
             notes.push(Note { text: "Checking the folders…".into(), kind: 0 });
@@ -368,7 +375,7 @@ impl App {
             let st = self.form.borrow();
             if st.probe_key == probe_key(&p.left, &p.right) { st.probe } else { None }
         };
-        if !errors.is_empty() || probe.is_none() || !pair::check(&p, &self.pairs.borrow(), probe.as_ref()).ok() {
+        if !errors.is_empty() || probe.is_none() || !pair::check(&p, &self.pairs.borrow(), probe.as_ref(), &self.off()).ok() {
             return;
         }
         let editing = self.form.borrow().editing.clone();

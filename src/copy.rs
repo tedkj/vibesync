@@ -1,7 +1,8 @@
-//! Moving bytes and names on the disk: one file copied with `CopyFileExW` (attributes and times
-//! carried, progress reported, cancellable mid-file), renames and moves that never replace,
-//! the source's modified time stamped on the result, and a delete that does not follow links.
-//! Every path here is already in the `\\?\` form (see `scan::long`).
+//! Bytes on the disk: one file copied with `CopyFileExW` onto a temp file the sync holds
+//! (attributes and times carried, progress reported, cancellable mid-file), a file's size, time
+//! and identity, and the content compare. Renames, moves, deletes and time stamps go through the
+//! held folders (`held`), never by path from here. Every path here is already in the `\\?\` form
+//! (see `scan::long`).
 
 use std::io;
 use std::path::Path;
@@ -78,19 +79,11 @@ unsafe extern "system" fn on_progress(
     if ctx.cancel.load(Ordering::Relaxed) != 0 { PROGRESS_CANCEL } else { PROGRESS_CONTINUE }
 }
 
-/// Copy `src` to `dst` (which must not exist). `progress` hears the bytes copied of this file so
-/// far; a nonzero `cancel` stops mid-file (`ERROR_REQUEST_ABORTED`) and Windows removes the part.
-pub fn copy_file(src: &Path, dst: &Path, cancel: &AtomicI32, progress: &dyn Fn(u64)) -> io::Result<()> {
-    copy_with(src, dst, cancel, progress, windows_sys::Win32::Storage::FileSystem::COPY_FILE_FAIL_IF_EXISTS)
-}
-
 /// Copy `src` over `dst`, a temp file this process made and holds open (`held::Temp`), so the
-/// path leads to it and nowhere else. A cancel leaves it for its holder to delete.
+/// path leads to it and nowhere else. `progress` hears the bytes copied of this file so far; a
+/// nonzero `cancel` stops mid-file (`ERROR_REQUEST_ABORTED`) and leaves the temp file for its
+/// holder to delete.
 pub fn copy_over(src: &Path, dst: &Path, cancel: &AtomicI32, progress: &dyn Fn(u64)) -> io::Result<()> {
-    copy_with(src, dst, cancel, progress, 0)
-}
-
-fn copy_with(src: &Path, dst: &Path, cancel: &AtomicI32, progress: &dyn Fn(u64), flags: u32) -> io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::CopyFileExW;
     let (s, d) = (wide(src), wide(dst));
     let ctx = Ctx { cancel, progress };
@@ -101,55 +94,10 @@ fn copy_with(src: &Path, dst: &Path, cancel: &AtomicI32, progress: &dyn Fn(u64),
             Some(on_progress),
             &ctx as *const Ctx as *const core::ffi::c_void,
             cancel.as_ptr(),
-            flags,
+            0,
         )
     };
     if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
-}
-
-/// Stamp a file's modified time (FILETIME ticks). Works on read-only files: it asks only for
-/// the right to change attributes, which read-only does not take away.
-pub fn set_mtime(path: &Path, ticks: u64) -> io::Result<()> {
-    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, OPEN_EXISTING, SetFileTime,
-    };
-    let w = wide(path);
-    unsafe {
-        let h = CreateFileW(
-            w.as_ptr(),
-            FILE_WRITE_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            std::ptr::null(),
-            OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS,
-            std::ptr::null_mut(),
-        );
-        if h == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error());
-        }
-        let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
-        let ok = SetFileTime(h, std::ptr::null(), std::ptr::null(), &ft);
-        let err = io::Error::last_os_error();
-        CloseHandle(h);
-        if ok == 0 { Err(err) } else { Ok(()) }
-    }
-}
-
-/// Rename or move within one volume, never replacing what is at `to` (files and folders alike;
-/// a folder moves whole, in one step).
-pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
-    let (f, t) = (wide(from), wide(to));
-    if unsafe { MoveFileExW(f.as_ptr(), t.as_ptr(), 0) } == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
-}
-
-/// Move `from` to `to`, making `to`'s parent folders first.
-pub fn move_into(from: &Path, to: &Path) -> io::Result<()> {
-    if let Some(parent) = to.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    rename(from, to)
 }
 
 /// Give a new folder the other side's hidden, system and not-indexed attributes (a hidden `.git`
@@ -355,59 +303,5 @@ pub fn same_content(a: &Path, b: &Path, cancel: &AtomicI32, progress: &dyn Fn(u6
             }
         }
         Ok(got)
-    }
-}
-
-fn clear_readonly(path: &Path) {
-    if let Ok(m) = std::fs::symlink_metadata(path) {
-        let mut p = m.permissions();
-        if p.readonly() {
-            #[allow(clippy::permissions_set_readonly_false)]
-            p.set_readonly(false);
-            let _ = std::fs::set_permissions(path, p);
-        }
-    }
-}
-
-/// Delete a file, read-only or not.
-pub fn remove_file(path: &Path) -> io::Result<()> {
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-            clear_readonly(path);
-            std::fs::remove_file(path)
-        }
-        r => r,
-    }
-}
-
-/// Delete a folder and everything in it. A link or junction inside is removed itself; what it
-/// points at is never touched. Read-only files go too. The first error stops it.
-pub fn remove_tree(path: &Path) -> io::Result<()> {
-    let md = std::fs::symlink_metadata(path)?;
-    if md.file_type().is_symlink() {
-        // A directory link is removed with RemoveDirectory, a file link with DeleteFile.
-        return std::fs::remove_dir(path).or_else(|_| remove_file(path));
-    }
-    if !md.is_dir() {
-        return remove_file(path);
-    }
-    for e in std::fs::read_dir(path)? {
-        let e = e?;
-        let p = e.path();
-        let ft = e.file_type()?;
-        if ft.is_symlink() {
-            std::fs::remove_dir(&p).or_else(|_| remove_file(&p))?;
-        } else if ft.is_dir() {
-            remove_tree(&p)?;
-        } else {
-            remove_file(&p)?;
-        }
-    }
-    match std::fs::remove_dir(path) {
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-            clear_readonly(path);
-            std::fs::remove_dir(path)
-        }
-        r => r,
     }
 }
