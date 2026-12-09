@@ -4514,7 +4514,7 @@ fn history_cmd(q: &HistoryLine, s: &Services, call: &Call) -> Outcome<J> {
     Outcome::ok(r)
 }
 
-// ---------- background applies: `start apply` on the family's run module (src/cli_runs.rs) ----------
+// ---------- background applies: `start apply` on the vibeware-cli library's `cli_runs` ----------
 
 /// A background run's command (apply or plan) and last saved result (its whole `result` object),
 /// once its copy has taken its file over: the panic's mark (`mark_failed`) writes it again with
