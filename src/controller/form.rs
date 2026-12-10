@@ -393,7 +393,7 @@ impl App {
                     let _ = std::fs::remove_file(crate::state::path(&dir));
                     let _ = std::fs::remove_file(dir.join("last.json"));
                     // Forgotten on purpose, in the pair's own record: a marker left in the folder
-                    // that stayed is no memory of a sync from now on (review r3).
+                    // that stayed is no memory of a sync from now on.
                     p.forgotten = self.now();
                     self.lasts.borrow_mut().remove(id);
                     self.last_unread.borrow_mut().remove(id);

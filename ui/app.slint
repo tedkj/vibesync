@@ -130,7 +130,7 @@ export component AppWindow inherits Window {
     callback dialogs-closed();
     callback copy-text(string) -> bool;
     callback pair-picked(int);
-    // Up/Down in the pair list: the row now shown, or -1 (X15R2BC-6).
+    // Up/Down in the pair list: the row now shown, or -1.
     callback pair-key(int) -> int;
     callback new-pair();
     callback browse-empty(int);

@@ -101,7 +101,7 @@ pub fn copy_over(src: &Path, dst: &Path, cancel: &AtomicI32, progress: &dyn Fn(u
 }
 
 /// Give a new folder the other side's hidden, system and not-indexed attributes (a hidden `.git`
-/// stays hidden), both by their held handles (RF5-1). Best effort. Read-only is left out: on a
+/// stays hidden), both by their held handles. Best effort. Read-only is left out: on a
 /// folder it only flags Explorer customisation, and it can get in the way of moving the folder
 /// to old versions.
 pub fn copy_dir_attributes(src: &std::fs::File, dst: &std::fs::File) {
@@ -206,7 +206,7 @@ pub struct Identity {
 }
 
 impl Identity {
-    /// The same file or folder. A zero id or serial is unknown, never "the same" (sweep 2).
+    /// The same file or folder. A zero id or serial is unknown, never "the same".
     pub fn same(&self, o: &Identity) -> bool {
         if self.volume == 0 || o.volume == 0 {
             return false;

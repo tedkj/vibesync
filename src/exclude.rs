@@ -17,7 +17,7 @@ unsafe extern "system" {
 
 /// The case-blind key two names are the same file on: each UTF-16 unit through Windows' own
 /// upcase table (RtlUpcaseUnicodeChar, which NTFS's matches; locale-free). Rust's Unicode upper
-/// case is not that table (VibeRename RR-5: it folds ς/Σ and ı/I that NTFS keeps apart). One unit
+/// case is not that table (it folds ς/Σ and ı/I that NTFS keeps apart). One unit
 /// to one, so `ß` stays `ß`; surrogates map to themselves, so pairs survive.
 pub fn fold(s: &str) -> String {
     if s.is_ascii() {

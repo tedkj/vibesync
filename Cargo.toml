@@ -9,7 +9,7 @@ edition = "2024"
 
 [lib]
 name = "vibesync"
-# No doc tests (review RRAB-1): a code block in a doc comment would be a test build of its own,
+# No doc tests: a code block in a doc comment would be a test build of its own,
 # one that could bring src/net.rs in. tests/pe.rs checks this line.
 doctest = false
 
@@ -52,7 +52,7 @@ minisign-verify = "0.3"
 vibeware-cli = { path = "../vibeware-cli" }
 # Gdi and Dwm: the window fitted into its monitor's work area at start.
 windows-sys = { version = "0.101", features = [
-    # NtCreateFile / NtSetInformationFile relative to a held folder (RF5-1).
+    # NtCreateFile / NtSetInformationFile relative to a held folder.
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
     "Win32_Foundation",
@@ -87,7 +87,7 @@ embed-resource = "3.0.12"
 [dev-dependencies]
 i-slint-backend-testing = { version = "=1.19.1", features = ["renderer-software"] }
 png = "0.18"
-# A local named pipe that never answers stands in for a share that does not (RF5-9); tests/pe.rs
+# A local named pipe that never answers stands in for a share that does not; tests/pe.rs
 # starts the exe and check.ps1 in a job object that ends them with the test.
 windows-sys = { version = "0.101", features = ["Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
 

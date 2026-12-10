@@ -206,7 +206,7 @@ fn clean(s: &str) -> String {
 }
 
 /// What Sync asks about before it starts (None: nothing): a side emptied together with its
-/// VibeSync folder (window round 1), and the safety stop; nothing once "sync anyway" was said.
+/// VibeSync folder, and the safety stop; nothing once "sync anyway" was said.
 pub(crate) fn ask_text(s: &Shown) -> Option<String> {
     ask(s).map(|(t, _)| t)
 }

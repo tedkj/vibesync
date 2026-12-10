@@ -144,7 +144,7 @@ pub struct Compared {
     pub generation: u64,
     /// A side that is empty with its VibeSync folder gone too, though this pair was synced with
     /// files before (two-way): planned as a first sync (everything copied back into it), but the
-    /// window asks before it syncs, as for a side that is suddenly empty (window round 1).
+    /// window asks before it syncs, as for a side that is suddenly empty.
     pub emptied: Option<Side>,
 }
 
@@ -256,17 +256,17 @@ pub fn compare(p: &Pair, data: &Path, ctl: &Control) -> Result<Compared, String>
 }
 
 /// Whether the pair is known to have synced before, by any of its memories: its last-sync state
-/// (`state_says`), its last result (`last.json`), or this pair's marker on either side (window
-/// round 1, review r2: the state or the pair's own folder may be gone, a marker zeroed by a killed
+/// (`state_says`), its last result (`last.json`), or this pair's marker on either side
+/// (the state or the pair's own folder may be gone, a marker zeroed by a killed
 /// sync). A new pair has none of them.
 pub fn synced_before(p: &Pair, data: &Path, state_says: bool) -> bool {
     state_says || matches!(pair::read_last(data), Ok(Some(_))) || [Side::Left, Side::Right].iter().any(|&s| pair::marker_bytes(p.root(s), &p.id).is_some_and(|b| marker_remembers(p, s, &b)))
 }
 
-/// Whether this marker's bytes remember a sync of pair `p` on `side` (review r3): this pair's and
+/// Whether this marker's bytes remember a sync of pair `p` on `side`: this pair's and
 /// side's, of a sync that finished (generation not 0: a sync killed before it ended leaves 0, and
 /// a first sync killed so never synced), and written in or after the second the pair's sync was
-/// last forgotten (a sync finishing in the same second as the edit counts: review r4), and not
+/// last forgotten (a sync finishing in the same second as the edit counts), and not
 /// of the generation that was forgotten then (`Pair::forgotten_gen`: the old sync's marker in the
 /// side that stayed, whatever second it was written in) on
 /// purpose (`Pair::forgotten`: its folders changed, so a marker left in the side that stayed is no
@@ -444,7 +444,7 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
         }
     }
     // The pair's own data folder (its lock, state, last result) held as itself for the whole sync
-    // (window round 1, as the command line's `hold_data`): made where missing, nothing above it
+    // (as the command line's `hold_data`): made where missing, nothing above it
     // can be swapped while it is held, and a link at it or in it refuses the sync before anything
     // is written. A data folder the guard does not hold (on a share, say) is used as before.
     let _data = match hold_data(req.data) {
@@ -498,7 +498,7 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
     // the left (never written) is left alone: a read-only source still syncs.
     let nonce = state::new_gen();
     let sides: &[Side] = if p.mode == Mode::TwoWay { &[Side::Left, Side::Right] } else { &[Side::Right] };
-    // Each zeroed side's marker as it was, and which file this sync wrote there (RF6-1: only
+    // Each zeroed side's marker as it was, and which file this sync wrote there (only
     // that very file is put back or stamped over).
     let mut zeroed: Vec<(Side, Option<Vec<u8>>, crate::held::Ident)> = Vec::new();
     for &side in sides {
@@ -586,8 +586,8 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
     let lost = matches!(x.stop, Some(Stop::Lost(_)));
     let st = x.new_state();
     let mut rep = x.finish();
-    // Left alone in our store because it changed since VibeSync made or listed it, or is a link
-    // (RF6-1): said in the report, never acted on.
+    // Left alone in our store because it changed since VibeSync made or listed it, or is a link:
+    // said in the report, never acted on.
     let mut left = claimed.left.clone();
     for &side in sides {
         if let Err(e) = versions::unclaim(p.root(side), &claimed)
@@ -648,7 +648,7 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
 /// The pair's own data folder `data` held as itself (`cli_guard::own_folder` on its grandparent,
 /// the app's data folder, and its last two names, made where missing): Ok(None) where the guard
 /// does not hold it (a share, a name it does not take, or the person's own junction at the app's
-/// data folder or at its `pairs` folder: review r2, by path as before); Err with the sentence, naming
+/// data folder or at its `pairs` folder, by path as before); Err with the sentence, naming
 /// the link, when a link is at the pair's own folder or in it.
 fn hold_data(data: &Path) -> Result<Option<crate::cli_guard::OwnFolder>, String> {
     use crate::cli_guard::own_folder;
@@ -678,7 +678,7 @@ fn hold_data(data: &Path) -> Result<Option<crate::cli_guard::OwnFolder>, String>
     }
 }
 
-/// What the store work left alone (RF6-1), into the report: each one a line of its own, and
+/// What the store work left alone, into the report: each one a line of its own, and
 /// the result says it (never a green "Synced").
 fn left_alone(rep: &mut Report, left: &[String]) {
     if left.is_empty() {
@@ -731,8 +731,8 @@ fn same_now(md: &std::fs::Metadata, want: &Ent) -> bool {
     }
     match want.kind {
         Kind::Dir => md.is_dir(),
-        // Then and now of the very file, read from the same file system: exact (family sweep 2,
-        // C40). The 2 s slack is for a copy against its original only (the compare's own job);
+        // Then and now of the very file, read from the same file system: exact.
+        // The 2 s slack is for a copy against its original only (the compare's own job);
         // here it let a same-size edit within 2 s of the compare be replaced.
         Kind::File => md.is_file() && md.file_size() == want.size && md.last_write_time() == want.mtime,
         _ => false,
@@ -812,8 +812,8 @@ impl Exec<'_> {
     }
 
     /// The folders above `rel` on `side`, made if missing: none of them a link, from the side
-    /// down (RIN4-3), each held before the next is made inside it, and all held for the step
-    /// (RF4-4). Never the side itself: a side that went away is not made again.
+    /// down, each held before the next is made inside it, and all held for the step.
+    /// Never the side itself: a side that went away is not made again.
     fn parents(&self, side: Side, rel: &str) -> std::io::Result<Pinned> {
         pin_parents(self.root(side), rel)
     }
@@ -945,7 +945,7 @@ impl Exec<'_> {
             Side::Right => (other, row.name.to_string()),
             Side::Left => (row.name.to_string(), other),
         };
-        // In the held folder, through its handle (RF5-1).
+        // In the held folder, through its handle.
         match pin(self.root(side), rel, false).and_then(|held| held.rename(&from_name, &held, &to_name)) {
             Ok(_) => {
                 self.fixed.insert(i as u32);
@@ -967,14 +967,14 @@ impl Exec<'_> {
             Err(e) => return self.failed(i, rel, &e, ""),
         }
         let to = from.other();
-        // No link above it either, at any level (RIN4-3): a refused link folder refuses every
-        // folder and file below it. Held until the folder is made (RF4-4), and made through the
-        // held folder's handle (RF5-1).
+        // No link above it either, at any level: a refused link folder refuses every
+        // folder and file below it. Held until the folder is made, and made through the
+        // held folder's handle.
         let held = match pin(self.root(to), rel, false) {
             Ok(h) => h,
             Err(e) => return self.failed(i, rel, &e, "Could not make the folder"),
         };
-        // Already there: only a real folder (IN-VibeSync-6); a link there is refused.
+        // Already there: only a real folder; a link there is refused.
         let made = match held.make_dir(leaf(rel)) {
             Ok((h, true)) => {
                 // The other side's attributes, read on its own held folder (best effort).
@@ -1045,9 +1045,9 @@ impl Exec<'_> {
         let name = leaf(to_rel);
         let tmp_name = plan::temp_name(std::ffi::OsStr::new(name), &self.req.pair.id).to_string_lossy().into_owned();
         // Read from the side itself, not through a link on the way (nor a link in its place);
-        // written to the other side the same way (RIN4-3). Both held for the whole copy and the
-        // rename into place (RF4-4); the temp file made, filled, moved and deleted only through
-        // the held folder (RF5-1).
+        // written to the other side the same way. Both held for the whole copy and the
+        // rename into place; the temp file made, filled, moved and deleted only through
+        // the held folder.
         let _src = pin(self.root(from), from_rel, true).map_err(|e| (e, ""))?;
         let dst = self.parents(to, to_rel).map_err(|e| (e, "Could not make its folder"))?;
         let _ = dst.remove(&tmp_name, false);
@@ -1120,7 +1120,7 @@ impl Exec<'_> {
         let placed = match tmp.place(&dst, name) {
             Ok(f) => f,
             Err(e) => {
-                // The old one back in its place, through held folders too (RF5-3): a failed
+                // The old one back in its place, through held folders too: a failed
                 // step leaves the side as it was.
                 if let Some(a) = aside
                     && held::move_within(self.root(to), &a, to_rel).is_err()
@@ -1165,8 +1165,8 @@ impl Exec<'_> {
             if self.stopped() {
                 return None;
             }
-            // No link on the way on either side, at any level (RIN4-3), held while this folder
-            // is made and filled (RF4-4), and made through the held folder's handle (RF5-1).
+            // No link on the way on either side, at any level, held while this folder
+            // is made and filled, and made through the held folder's handle.
             let (to_held, from_held) = match pin(self.root(to), &dir, false).and_then(|a| pin(self.root(from), &dir, true).map(|b| (a, b))) {
                 Ok(h) => h,
                 Err(e) => {
@@ -1175,7 +1175,7 @@ impl Exec<'_> {
                 }
             };
             // Already there: only a real folder, asked without following links (a junction
-            // planted since the compare would carry the copy elsewhere, IN-VibeSync-6).
+            // planted since the compare would carry the copy elsewhere).
             match to_held.make_dir(leaf(&dir)) {
                 Ok((h, made)) => {
                     if made && dir == rel {
@@ -1322,7 +1322,7 @@ impl Exec<'_> {
         (self.rep.copied_left, self.rep.copied_right, self.rep.bytes, self.rep.folders_made) = counted;
         let fin = at(self.root(to), rel);
         let cleared = std::fs::symlink_metadata(&fin).is_err() || self.aside(to, rel).is_ok();
-        // Back through the held folders at both ends (RF5-3), as every forward step.
+        // Back through the held folders at both ends, as every forward step.
         if !(cleared && held::move_within(self.root(to), &aside, rel).is_ok()) {
             self.drop_rec.insert(i as u32);
         }
@@ -1344,8 +1344,8 @@ impl Exec<'_> {
                 Err(e) => return self.failed(i, rel, &e, ""),
             }
         }
-        // The file moved is taken from the side itself, not through a link on the way (RIN4-3);
-        // both ways held for the rename (RF4-4), made through their handles (RF5-1).
+        // The file moved is taken from the side itself, not through a link on the way;
+        // both ways held for the rename, made through their handles.
         let from = match pin(self.root(on), &src_rel, false) {
             Ok(h) => h,
             Err(e) => return self.failed(i, rel, &e, "Could not move it"),
@@ -1383,14 +1383,14 @@ impl Exec<'_> {
         let newer = if l.mtime >= r.mtime { Side::Left } else { Side::Right };
         let older = newer.other();
         let cname = self.conflict_name(rel);
-        // Held for the whole step, its undo included (RF4-4); renamed through the held folder
-        // (RF5-1). The conflict name is in the same folder.
+        // Held for the whole step, its undo included; renamed through the held folder.
+        // The conflict name is in the same folder.
         let old = match pin(self.root(older), rel, false).and_then(|old| old.rename(leaf(rel), &old, leaf(&cname)).map(|_| old)) {
             Ok(h) => h,
             Err(e) => return self.failed(i, rel, &e, "Could not rename the older one"),
         };
         // A failure from here on undoes the steps before it: both sides as they were, the newer
-        // side's copy deleted through its own held folders (RF5-3).
+        // side's copy deleted through its own held folders.
         let undo = |x: &mut Self, copied: bool| {
             let mut back = true;
             if copied {
@@ -1473,8 +1473,8 @@ impl Exec<'_> {
         if row.dir {
             // Everything inside went first (or is listed as staying): only an empty folder, or one
             // holding nothing but what is never synced, goes.
-            // Not through a link on the way (RIN4-3): it would remove a folder elsewhere. Removed
-            // through the held folder's handle (RF5-1); a link in its place is refused.
+            // Not through a link on the way: it would remove a folder elsewhere. Removed
+            // through the held folder's handle; a link in its place is refused.
             match pin(self.root(side), &rel, false).and_then(|held| held.remove(leaf(&rel), true)) {
                 Ok(()) => {
                     self.rep.folders_removed += 1;

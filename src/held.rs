@@ -1,4 +1,4 @@
-//! Acting through held folders (RF4-4, RF5-1, RF5-3). A step first holds every folder from the
+//! Acting through held folders. A step first holds every folder from the
 //! side down to where it acts ([`pin`] / [`pin_parents`]); every create, rename and delete it then
 //! makes is done relative to the held handle of the folder it acts in (`NtCreateFile` /
 //! `NtSetInformationFile` with `RootDirectory`), the part it names never followed
@@ -8,7 +8,7 @@
 //! runs, nothing it does lands outside the side (measured in fix-rf5-partial).
 //!
 //! On a network share the server resolves the path itself; there the holds are what keeps a
-//! folder on the way from being swapped (AUDIT-2, RF5-1).
+//! folder on the way from being swapped.
 
 use std::fs::File;
 use std::io;
@@ -42,8 +42,8 @@ const STATUS_CANNOT_DELETE: NTSTATUS = 0xC000_0121_u32 as i32;
 /// The act was refused because a folder it acts in became a link while the step ran.
 pub const LINKED: &str = "a folder on the way became a link while the step ran, so VibeSync did not follow it";
 
-/// An act refused because what it would reach is a link, or not what VibeSync made or listed
-/// (RF6-1). Left alone; the caller reports it, never takes it for a passing I/O error.
+/// An act refused because what it would reach is a link, or not what VibeSync made or listed.
+/// Left alone; the caller reports it, never takes it for a passing I/O error.
 #[derive(Debug)]
 pub struct Refused(pub String);
 
@@ -205,7 +205,7 @@ fn file_id(f: &File) -> io::Result<(u32, u64)> {
 }
 
 /// Which file or folder a handle is, whatever its name: the volume's serial and the 128-bit file
-/// id (`FILE_ID_INFO`), or the short form where the file system has none (RF6-1).
+/// id (`FILE_ID_INFO`), or the short form where the file system has none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(Default))]
 pub struct Ident {
@@ -243,8 +243,8 @@ fn list_of(f: &File) -> io::Result<Vec<crate::plan::Item>> {
     }
 }
 
-/// Folders held open for one step (RF4-4), from the side down, and the acts a step makes in
-/// them (RF5-1). Dropped when the step is done.
+/// Folders held open for one step, from the side down, and the acts a step makes in
+/// them. Dropped when the step is done.
 #[must_use = "the folders are only held while this lives"]
 pub struct Pinned {
     /// The side's own folder (it may be a link: it is what the user picked). Only an anchor
@@ -261,9 +261,9 @@ pub struct Pinned {
     at: At,
 }
 
-/// Test only: where a step acts, the side and the parts held, for `probe` (RF5-2). Nothing in a
+/// Test only: where a step acts, the side and the parts held, for `probe`. Nothing in a
 /// build that ships. A type and its maker, each in a pair, so that the published source (tests
-/// out) keeps one side of each (X15PUB-4).
+/// out) keeps one side of each.
 #[cfg(not(test))]
 type At = ();
 #[cfg(test)]
@@ -276,12 +276,12 @@ fn at(root: &Path, parts: &[&str]) -> At {
     (root.to_path_buf(), parts.iter().map(|s| s.to_string()).collect())
 }
 
-/// No link on the way from the side `root` to `root\rel`, held so for the step (RIN4-3, RF4-4):
+/// No link on the way from the side `root` to `root\rel`, held so for the step:
 /// every folder between them (and `rel` itself when `last`) is opened from the side down, each
 /// relative to the one above it and without following it, its type read on the handle, and the
 /// handle held without delete sharing until the returned guard drops. A held folder cannot be
 /// renamed (nor can one with a held folder below it), so none can be swapped for a junction
-/// between the check and the step; and the step acts through the handles (RF5-1), so one
+/// between the check and the step; and the step acts through the handles, so one
 /// turned into a junction in place cannot carry it away either. A junction, symbolic link or
 /// mount point at any level is refused. The side's own folder may be a link (it is what the user
 /// picked) and is not held. A part that is not there is an error (NotFound). A file on the way
@@ -292,7 +292,7 @@ pub fn pin(root: &Path, rel: &str, last: bool) -> io::Result<Pinned> {
 }
 
 /// The folders above `rel` in the side `root`, made where missing, each made inside the held
-/// folder above it and held itself before the next one is made in it (RF4-4, RF5-1): nothing is
+/// folder above it and held itself before the next one is made in it: nothing is
 /// made outside the side. The side itself is never made: a side that went away does not come
 /// back as an empty skeleton.
 pub fn pin_parents(root: &Path, rel: &str) -> io::Result<Pinned> {
@@ -350,7 +350,7 @@ fn walk_with(root: &Path, rel: &str, last: bool, make: bool, share: u32) -> io::
 }
 
 /// The folder `rel` of the side `root` and every folder above it held, for acts inside it (its
-/// entries listed, read, made and deleted through its handle; RF6-1). Never made: a part not
+/// entries listed, read, made and deleted through its handle). Never made: a part not
 /// there is NotFound. A link at any level is refused, and so is a file at `rel`.
 pub fn pin_in(root: &Path, rel: &str) -> io::Result<Pinned> {
     let mut p = walk(root, rel, true, false)?;
@@ -625,8 +625,8 @@ impl Pinned {
         ident(&f)
     }
 
-    /// The file `name` in the held folder deleted, only if it is still the very file `made`
-    /// (RF6-1): one replaced since, or a link of that name, is refused and left.
+    /// The file `name` in the held folder deleted, only if it is still the very file `made`:
+    /// one replaced since, or a link of that name, is refused and left.
     pub fn remove_if(&self, name: &str, made: &Ident) -> io::Result<()> {
         let dir = self.dir()?;
         self.before("remove", name);
@@ -642,7 +642,7 @@ impl Pinned {
     }
 
     /// The file `name` in the held folder written whole: the bytes go to a new temp file of its
-    /// own beside it, made and renamed into place through the held folder (RF6-1). `replacing`:
+    /// own beside it, made and renamed into place through the held folder. `replacing`:
     /// the file VibeSync made there earlier, deleted first only if it is still that very file
     /// (one changed since is refused and left), and nothing put in its place meanwhile is
     /// replaced; None: whatever file is called `name` is replaced (never followed). Which file
@@ -689,7 +689,7 @@ impl Pinned {
     /// folder and the one listed (`listed`: its file id in the listing; 0, a listing without ids:
     /// not asked). Every entry is opened relative to the held folder it is in and never followed
     /// (a link inside goes itself, what it points at is never touched), and each folder is held,
-    /// with no delete sharing, from when it is reached until it is empty and goes (RF6-1). A
+    /// with no delete sharing, from when it is reached until it is empty and goes. A
     /// folder that changed or became a link since the listing is refused and left whole.
     pub fn remove_tree(&self, name: &str, listed: u64) -> io::Result<()> {
         use crate::plan::Kind;
@@ -842,7 +842,7 @@ impl Temp {
 }
 
 /// `from` moved to `to` within the side `root` (both side-relative), never replacing: each end's
-/// folders held, none a link, and the rename made through their handles (RF5-3). The folders
+/// folders held, none a link, and the rename made through their handles. The folders
 /// of `to` are not made.
 pub fn move_within(root: &Path, from: &str, to: &str) -> io::Result<()> {
     let a = pin(root, from, false)?;
@@ -850,7 +850,7 @@ pub fn move_within(root: &Path, from: &str, to: &str) -> io::Result<()> {
     a.rename(leaf(from), &b, leaf(to)).map(drop)
 }
 
-/// The file `rel` in the side `root` deleted through its held folders (RF5-3).
+/// The file `rel` in the side `root` deleted through its held folders.
 pub fn remove_within(root: &Path, rel: &str) -> io::Result<()> {
     pin(root, rel, false)?.remove(leaf(rel), false)
 }

@@ -69,7 +69,7 @@ pub type Fetcher<A, R> = Arc<dyn Fn(&A) -> R + Send + Sync>;
 /// How often the window looks whether a running check has its answer.
 const CHECK_POLL_MS: u64 = 50;
 
-/// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE, review RAB-3):
+/// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE):
 /// past it the answer is `TimedOut`, whatever the site or a proxy is doing, and the thread is
 /// left to end by itself (the real fetcher's read loop stops at the same deadline, and WinHTTP's
 /// own timeouts bound each step); its late answer goes nowhere.
@@ -659,13 +659,13 @@ impl App {
 
     /// A prefs change (an absolute setter): this window's copy takes it at once; the store puts
     /// it onto prefs.json as read right before the write, off the UI thread (another instance's
-    /// prefs stay, nothing is written while the file cannot be read; R2-SYNC-2).
+    /// prefs stay, nothing is written while the file cannot be read).
     pub(crate) fn remember(&self, f: impl Fn(&mut Prefs) + Send + Sync + 'static) {
         f(&mut self.own_prefs.borrow_mut());
         self.prefs.change(f);
     }
 
-    /// A pair's last.json into the list's memory (C43): none, a result, or unknown.
+    /// A pair's last.json into the list's memory: none, a result, or unknown.
     pub(crate) fn load_last(&self, id: &str) {
         match pair::read_last(&self.data_dir(id)) {
             Ok(l) => {
@@ -700,10 +700,10 @@ impl App {
         }
     }
 
-    /// Up (-1) or Down (+1) in the pair list (X15A11Y-2): the pair above or below the shown one,
+    /// Up (-1) or Down (+1) in the pair list: the pair above or below the shown one,
     /// as a click on it would pick it; none shown, the first. Returns the row shown after it
-    /// (a sync running keeps the old one), or -1 for none, for the list to keep it in view
-    /// (X15R2BC-6).
+    /// (a sync running keeps the old one), or -1 for none, for the list to keep it
+    /// in view.
     fn pair_key(&self, d: i32) -> i32 {
         let at = || {
             let (pairs, sel) = (self.pairs.borrow(), self.selected.borrow());
@@ -1136,7 +1136,7 @@ impl App {
         let installed = true;
         std::thread::spawn(move || {
             let local = inspect(&installed);
-            // The exe updated or replaced under this one while it ran: nothing to compare (FED3).
+            // The exe updated or replaced under this one while it ran: nothing to compare.
             let rows = if local.replaced {
                 crate::check::replaced_rows(&release, &local)
             } else {
@@ -1219,7 +1219,7 @@ impl App {
 
     /// Good news goes after `ms`, but not while a dialog is open: behind the dialog's scrim it
     /// can be read but not acted on, and the user is reading the dialog. When the last dialog
-    /// closes it gets its full time again (`dialogs_closed`; the family rule, VibeRename RW-5).
+    /// closes it gets its full time again (`dialogs_closed`; the family rule, from VibeRename).
     /// An older timer of a toast does nothing.
     fn arm_toast(&self, id: i32, ms: u64) {
         let seq = {
@@ -1423,7 +1423,7 @@ pub(crate) fn sync_model<T: Clone + PartialEq + 'static>(m: &ModelRc<T>, rows: V
     set(ModelRc::new(VecModel::from(rows)));
 }
 
-/// The toasts, changed in place (X15RFTP-2): a toast that went loses its row, one that stays keeps
+/// The toasts, changed in place: a toast that went loses its row, one that stays keeps
 /// its row and so its Slint instance (a screen reader does not read it out again, an error not
 /// assertively), a new one joins at the end, where toasts always join.
 pub(crate) fn sync_toasts(m: &ModelRc<ToastItem>, rows: Vec<ToastItem>, set: impl FnOnce(ModelRc<ToastItem>)) {

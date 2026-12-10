@@ -28,7 +28,7 @@ pub const STORE_DIR: &str = ".vibesync";
 pub const TEMP_SUFFIX: &str = ".vstmp";
 
 /// The temp name a pair copies `name` to. A name so long that the 13 more units would pass the
-/// file system's 255 (window round 1: such a file could never be copied) gets a short temp name
+/// file system's 255 (such a file could never be copied) gets a short temp name
 /// in the same folder instead: `vs-<16 hex digits of the name's hash>.<token>.vstmp`, still one
 /// of ours (`is_temp`).
 pub fn temp_name(name: &std::ffi::OsStr, pair_id: &str) -> std::ffi::OsString {

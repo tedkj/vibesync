@@ -33,7 +33,7 @@
 //!   through `held::look_at` the same way, and the last-sync state is parsed from the guard's own
 //!   capped handle (`state::parse`: a damaged one is left where it is). Both folders come from what the
 //!   person saved: each saved path goes through the family's path rule (the saved servers are the
-//!   known ones, F13's exception for saved pairs) and then a walk from its drive down that looks at
+//!   known ones, the path rule's exception for saved pairs) and then a walk from its drive down that looks at
 //!   each step as itself, BEFORE anything opens it; the engine is handed exactly the path that was
 //!   checked (`Checked::as_path()`). A saved path with a link on the way is never opened through
 //!   (`side_link`: the window would follow it).
@@ -100,7 +100,7 @@ pub const ENTRIES_CAP: u64 = 2_000_000;
 pub const ENTRIES_MAX: u64 = 20_000_000;
 /// Folder levels below a side listed at most: deeper is `partial` (`too_deep`).
 pub const DEPTH_CAP: usize = 256;
-/// `--max`'s default (F25: every job has an end).
+/// `--max`'s default (every job has an end).
 const MAX_DEFAULT: Duration = Duration::from_secs(110);
 /// `--find` and a pair's name or id as given, at most (characters).
 const TEXT_CAP: usize = 256;
@@ -655,7 +655,7 @@ impl Places for Services {
 }
 
 /// The servers of the folders the saved pairs name (both sides of every pair): read from
-/// pairs.json, never from an argument, so a server the person saved a folder on is taken (F13).
+/// pairs.json, never from an argument, so a server the person saved a folder on is taken.
 struct Saved<'a> {
     servers: Vec<String>,
     svc: &'a Services,
@@ -968,7 +968,7 @@ pub fn prepare(p: &core::Parsed) -> Result<Line, Usage> {
                 "keep-both" => ConflictRule::KeepBoth,
                 _ => ConflictRule::Skip,
             });
-            // A background plan has a day unless told less (F25: every job has an end).
+            // A background plan has a day unless told less (every job has an end).
             let max = p.duration("--max").unwrap_or(if p.started_by().is_some() { Duration::from_millis(core::DAY_MS) } else { MAX_DEFAULT });
             let line = PlanLine {
                 pair: pair_text(p)?,
@@ -1038,7 +1038,7 @@ pub fn prepare(p: &core::Parsed) -> Result<Line, Usage> {
             if !is_plan_id(plan) {
                 return Err(bad("apply takes the id a ready plan printed (plan_id, like 001795410101797-63196), not a pair, a path or anything else.", plan));
             }
-            // A background apply has a day unless told less (F25: every job has an end).
+            // A background apply has a day unless told less (every job has an end).
             let max = p.duration("--max").unwrap_or(if p.started_by().is_some() { Duration::from_millis(core::DAY_MS) } else { MAX_DEFAULT });
             let line = ApplyLine { plan: plan.to_string(), max, limit: p.number("--limit").unwrap_or(200) as usize };
             if p.started_by().is_none() && max > FOREGROUND_MAX {
@@ -1585,10 +1585,10 @@ fn edit_pair_cmd(q: &PairLine, s: &Services) -> Result<J, Failure> {
     // The state is of the old folders (it says so itself, too): it goes first, as the window's
     // dialog takes it away before it saves; a refused forget saves nothing.
     if moved {
-        // The generation of the state forgotten now: a marker of it is the old sync's (review r4).
+        // The generation of the state forgotten now: a marker of it is the old sync's.
         p.forgotten_gen = state_gen(&pair::pair_dir(&s.paths.local_data, &p.id), s).unwrap_or(0);
         forget_sync(&p.id, s)?;
-        // Forgotten on purpose, in the pair's own record (review r3): a marker left in the folder
+        // Forgotten on purpose, in the pair's own record: a marker left in the folder
         // that stayed is no memory of a sync from now on, as in the window.
         p.forgotten = (s.now_ms)() / 1000;
     }
@@ -2042,7 +2042,7 @@ impl Bytes for Recording<'_> {
 /// The words a file the plan did not compare gets at apply (its row then differs from the plan's).
 const NOT_COMPARED_AT_PLAN: &str = "not compared when the plan was made";
 
-/// `apply`'s content compare (F19, the cheap re-plan of a content pair): the plan's verdicts, which
+/// `apply`'s content compare (the cheap re-plan of a content pair): the plan's verdicts, which
 /// stand only because apply then requires every row's size, time and file id on both sides to be
 /// the plan's (the digest). Files whose verdict is "the same" are not read again (such a row does
 /// nothing); every "differs" (a row that copies or replaces) is read again (`Replaying`). A file the
@@ -2334,7 +2334,7 @@ struct Before {
     marker_gens: [Option<u64>; 2],
     /// The pair is known to have synced before by any of its memories, as the window's compare
     /// asks (`run::synced_before`: its state, its last result, a finished sync's marker written
-    /// since the pair's sync was last forgotten): the emptied-side question (review r3).
+    /// since the pair's sync was last forgotten): the emptied-side question.
     remembered: bool,
 }
 
@@ -2463,7 +2463,7 @@ struct Built {
     mode: Mode,
     compare: Compare,
     plan: Plan,
-    /// The safety stop on the plan as first proposed (F7), and with the choices made.
+    /// The safety stop on the plan as first proposed, and with the choices made.
     hold: Option<plan::Hold>,
     hold_chosen: Option<plan::Hold>,
     rule: Option<ConflictRule>,
@@ -2564,7 +2564,7 @@ fn build(q: &PlanLine, s: &Services, replay: Option<&Replay>, bounds: &Bounds) -
     // deleted there". An empty side the plan only copies into (a new stick, a mirror's empty
     // target, a first sync) is planned as the window plans it.
     let proposed = plan.totals();
-    // `--sync-anyway` plans it as the window's Sync anyway does (review r3, window parity): the
+    // `--sync-anyway` plans it as the window's Sync anyway does (window parity): the
     // files the plan removes from the other side go to old versions; the safety stop holds there
     // too, so its numbers are bound in the plan and apply takes no more.
     if b.synced_before {
@@ -2573,7 +2573,7 @@ fn build(q: &PlanLine, s: &Services, replay: Option<&Replay>, bounds: &Bounds) -
             if mine == 0 && other > 0 && removes > 0 {
                 let empty = format!("The {} folder holds no file at all, although this pair's last sync left files in it; it may be another drive or a share that is not connected", side_word(side));
                 if q.sync_anyway {
-                    // Planned all the same, and said (review r4): which side is empty, and where
+                    // Planned all the same, and said: which side is empty, and where
                     // what the plan removes on the other side goes.
                     b.notes.push(("side_empty", Some(side), format!("{empty}. Planned with --sync-anyway, as the window's Sync anyway: the {} files it removes on the other side go to old versions.", crate::format::count(removes))));
                     continue;
@@ -2595,14 +2595,14 @@ fn build(q: &PlanLine, s: &Services, replay: Option<&Replay>, bounds: &Bounds) -
     // A side that holds no file VibeSync would sync, planned as a first sync while the pair synced
     // before (any of its memories: the state, a marker of this pair on either side): the window
     // asks before it copies everything back; here the plan is held (`side_emptied`) until
-    // `--sync-anyway` passes it, as the safety stop is (window round 1, review r2: window parity).
+    // `--sync-anyway` passes it, as the safety stop is (window parity).
     let emptied = if mode == Mode::TwoWay { crate::run::emptied_side(&plan, b.remembered) } else { None };
     if let Some((sd, n)) = emptied {
         b.notes.retain(|x| !(x.0 == "not_as_last_synced" && x.1 == Some(sd)));
         b.notes.push(("side_emptied", Some(sd), crate::run::emptied_text(sd, n)));
     }
     let emptied = emptied.map(|(sd, _)| sd);
-    // The safety stop, on the plan as first proposed (F7): the caller's choices cannot get under it.
+    // The safety stop, on the plan as first proposed: the caller's choices cannot get under it.
     let hold = plan.check();
     let mut rule = None;
     let (mut taken, mut not_taken) = (0u64, 0u64);
@@ -3091,7 +3091,7 @@ struct PlanFile {
     compare: Compare,
     conflicts: Option<String>,
     sets: Vec<(String, String)>,
-    /// Each side's volume (full serial) and folder (file id, hex), as the plan saw them (F20).
+    /// Each side's volume (full serial) and folder (file id, hex), as the plan saw them.
     sides: Vec<SavedSide>,
     rows_total: u64,
     /// SHA-256 (hex) over the plan's header line and every row's line (`bind`).
@@ -3935,7 +3935,7 @@ fn apply_inner(q: &ApplyLine, s: &Services, hooks: &mut Hooks) -> Result<Outcome
         Err(Halt::SetGone(g) | Halt::SetTwice(g) | Halt::SetIllegal(g, _)) => return Err(rows_changed(vec![obj! { "path" => g, "plan" => J::Null, "now" => J::Null }], 1)),
     };
     let vols = [volume_of(&m.left.checked), volume_of(&m.right.checked)];
-    // The same folders on the same volumes as the plan saw (F20), and as the walk holds them.
+    // The same folders on the same volumes as the plan saw, and as the walk holds them.
     for (k, v) in vols.iter().enumerate() {
         if saved_side(v) != pf.sides[k] || v.root != held_sides[k].ident {
             return Err(side_failure(Failure::new("changed", "A side of the pair is another folder or volume than the plan's (another drive, a folder replaced), so nothing was synced; make a new plan.").with_state("side_changed"), if k == 0 { &m.left } else { &m.right }));
@@ -5502,7 +5502,7 @@ impl AnyRun {
 }
 
 /// A run whose copy is gone (killed, or ended by a crash the panic hook could not mark), settled
-/// (F22, `cli_runs::settle`: only once no copy holds the run's lock): its file rewritten from its
+/// (`cli_runs::settle`: only once no copy holds the run's lock): its file rewritten from its
 /// own typed fields with state failed and error io `ended_unfinished`; its apply's record is
 /// settled too (`settle_orphans`). None when it could not be.
 fn settle_dead(cfg: &cli_runs::Config, host: &RunHost, id: &str) -> Option<cli_runs::Settle> {

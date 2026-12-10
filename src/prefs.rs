@@ -1,11 +1,11 @@
 //! A small JSON file the app remembers things in (theme, window choices, recent entries).
 //! Missing or garbled means defaults, but a garbled file is never written over: the first write
-//! keeps it aside as `prefs.json.broken` (replacing an older copy; VibeBackup BA-3), and the
+//! keeps it aside as `prefs.json.broken` (replacing an older copy, as in VibeBackup), and the
 //! window says so. A file that is there but cannot be read right now is never overwritten. The
 //! window's changes are kept as changes, not as a merged value: every write reads the file afresh
 //! and puts the unwritten changes onto what it read, each exactly once, so another instance's
 //! prefs stay, even when this window started on defaults because the file could not be read
-//! then (R2-SYNC-2, the family's R2-TRACE-1 design). Writes happen off the UI thread, whole or
+//! then (the family's design). Writes happen off the UI thread, whole or
 //! not at all.
 
 use serde::Serialize;
@@ -92,7 +92,7 @@ pub fn read<T: DeserializeOwned + Default>(path: &Path) -> std::io::Result<T> {
 /// neither a second instance writing at the same moment nor a file of the user's that happens to
 /// have its name is ever written into or removed: a name already taken moves on to the next.
 /// It is on the disk (`sync_all`, FlushFileBuffers) before it takes the name, so a power cut
-/// right after cannot leave the name on zeros (FS10), and it is removed on every error. std's
+/// right after cannot leave the name on zeros, and it is removed on every error. std's
 /// rename replaces with POSIX semantics on NTFS: a reader holding the file open (another
 /// instance, a scanner) does not block it, where MoveFileExW is refused. The new file takes the
 /// folder's attributes and ACL, as before.
@@ -106,7 +106,7 @@ pub fn write_atomic(path: &Path, body: &[u8]) -> std::io::Result<()> {
     let (tmp, mut file) = loop {
         let tmp = path.with_extension(if n == 0 { format!("{pid}.tmp") } else { format!("{pid}-{n}.tmp") });
         // FILE_FLAG_OPEN_REPARSE_POINT: a link at the temporary name (even one leading nowhere)
-        // is a name taken, never a way to make or write its target (window round 1).
+        // is a name taken, never a way to make or write its target.
         match std::os::windows::fs::OpenOptionsExt::custom_flags(std::fs::OpenOptions::new().write(true).create_new(true), 0x0020_0000).open(&tmp) {
             Ok(f) => break (tmp, f),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 20 => n += 1,

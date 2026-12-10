@@ -21,7 +21,7 @@ fn versions_rel() -> String {
 
 /// `.vibesync` and its `versions` are real folders of the side: a link (junction, symbolic link,
 /// mount point) planted at either would carry old versions, tags and markers somewhere else, so
-/// it is refused, never followed (IN-VibeSync-3). Since RF6-1 every act on the store (tags,
+/// it is refused, never followed. Every act on the store (tags,
 /// markers, prune) holds them from the side down ([`crate::held`]) and acts through their
 /// handles, so none can be swapped for a link between the check and the act either.
 ///
@@ -34,7 +34,7 @@ pub fn hide_store(root: &Path) {
 }
 
 /// Is this `.owner` tag in the held `versions` folder `owner`'s? Read through the held folder,
-/// never through a link, at most a marker's size (IN-VibeSync-2: a larger one is damaged,
+/// never through a link, at most a marker's size (a larger one is damaged,
 /// nobody's). Which file it is, if so.
 fn tag_of(v: &crate::held::Pinned, tag: &str, owner: &str) -> Option<crate::held::Ident> {
     v.read_small(tag, crate::pair::SMALL_MAX).ok().filter(|(t, _)| String::from_utf8_lossy(t).trim() == owner).map(|(_, id)| id)
@@ -50,20 +50,20 @@ pub fn set_aside(root: &Path, stamp: &str, rel: &str, owner: &str) -> std::io::R
 }
 
 /// [`set_aside`], saying where it went as a path in the side (`.vibesync\versions\...`). Every
-/// folder made, the owner tag and the move itself go through the held folders' handles
-/// (RF5-1): none can be carried outside the side by a folder changed on the way meanwhile.
+/// folder made, the owner tag and the move itself go through the held folders' handles:
+/// none can be carried outside the side by a folder changed on the way meanwhile.
 pub fn set_aside_in(root: &Path, stamp: &str, rel: &str, owner: &str) -> std::io::Result<String> {
     use crate::held::{leaf, pin, pin_parents};
-    // What is set aside is the side's own: not reached through a link on the way (RIN4-3), and
-    // the folders on the way held until it has moved (RF4-4).
+    // What is set aside is the side's own: not reached through a link on the way, and
+    // the folders on the way held until it has moved.
     let from = pin(root, rel, false)?;
     let name = leaf(rel);
     // Nothing there: fail before making any folder (a side that vanished must not be made again
     // as an empty skeleton).
     from.exists(name)?;
     // And where it goes: `.vibesync`, `versions`, this run's `<stamp>` folder and every folder
-    // under it for `rel` are real folders, none a link (RIN4-4), made where missing and held from
-    // here until the move is done (RF4-4).
+    // under it for `rel` are real folders, none a link, made where missing and held from
+    // here until the move is done.
     let to_rel = format!("{STORE_DIR}\\versions\\{stamp}\\{rel}");
     let to = pin_parents(root, &to_rel)?;
     // Our folder hidden, as the markers make it.
@@ -89,7 +89,7 @@ fn owner_file(root: &Path, stamp: &str) -> PathBuf {
     store(root).join(format!("{stamp}.owner"))
 }
 
-/// A sync's stamp and the `.owner` tags its claim made, side by side (RF6-1: `unclaim` removes
+/// A sync's stamp and the `.owner` tags its claim made, side by side (`unclaim` removes
 /// only those very files).
 #[derive(Debug)]
 pub struct Claim {
@@ -106,7 +106,7 @@ pub struct Claim {
 /// looked at (a one-way source, never written). A tag that cannot be made for another reason
 /// is left to `set_aside`; the caller removes the tags of sides that got nothing (`unclaim`).
 /// `.vibesync` and `versions` are made where missing (never the side), held, and the tag made
-/// and, on a lost race, deleted through them (RF6-1).
+/// and, on a lost race, deleted through them.
 pub fn claim_stamp(claim: &[&Path], look: &[&Path], zone: &dyn crate::time::Zone, now: i64, owner: &str) -> Claim {
     let mut t = now;
     let mut left = Vec::new();
@@ -149,7 +149,7 @@ pub fn claim_stamp(claim: &[&Path], look: &[&Path], zone: &dyn crate::time::Zone
 
 /// A claimed side that got nothing set aside: its tag goes (and the empty versions folder, if
 /// that is all there is), so a sync that replaced nothing leaves nothing behind. Only the very
-/// tag `claim` made there, through the held store (RF6-1); a tag replaced since or a link is
+/// tag `claim` made there, through the held store; a tag replaced since or a link is
 /// left, and said (a [`crate::held::Refused`] error).
 pub fn unclaim(root: &Path, claim: &Claim) -> std::io::Result<()> {
     let Some((_, made)) = claim.tags.iter().find(|(r, _)| r == root) else { return Ok(()) };
@@ -177,7 +177,7 @@ pub struct Pruned {
 
 /// `owner`'s version folders on this side older than `keep_days` (by their name, the sync's
 /// local start) are deleted; 0 keeps everything. Folders of other pairs (or of nobody) are never
-/// touched. `stop` is asked before each folder. Everything goes through the held store (RF6-1):
+/// touched. `stop` is asked before each folder. Everything goes through the held store:
 /// `.vibesync` and `versions` held from the side down and listed by handle, each tag read and
 /// each folder deleted relative to them, a folder only while it is still a real folder and the
 /// one listed; a store or a folder that is (or became) a link, or a folder that changed since

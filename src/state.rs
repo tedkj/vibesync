@@ -334,7 +334,7 @@ pub fn save(path: &Path, s: &State) -> std::io::Result<()> {
     }
     let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     let r = (|| {
-        // Made new as itself (window round 1): anything left at the temporary name goes first (a
+        // Made new as itself: anything left at the temporary name goes first (a
         // link there is removed itself), and a link planted again in that instant fails the save;
         // nothing is ever written through one.
         use std::os::windows::fs::OpenOptionsExt;

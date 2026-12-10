@@ -27,7 +27,7 @@ pub fn at(root: &Path, rel: &str) -> PathBuf {
     if rel.is_empty() { base } else { base.join(rel) }
 }
 
-/// The holds and the acts through them live in `held` (RF4-4, RF5-1).
+/// The holds and the acts through them live in `held`.
 pub use crate::held::{Pinned, pin, pin_parents};
 
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
@@ -78,7 +78,7 @@ impl Tree for FsTree {
 /// A listed name as text, and whether it can be used as one name in a path: valid UTF-16, and
 /// not something no Windows folder holds (empty, `.`, `..`, a `\`, `/`, `:` or NUL in it: a
 /// misbehaving share could hand those out, and joined into a path they would climb or name a
-/// stream, IN-VibeSync-5). False: the entry is `BadName`, never joined into a path.
+/// stream). False: the entry is `BadName`, never joined into a path.
 fn name_of(units: &[u16]) -> (String, bool) {
     match String::from_utf16(units) {
         Ok(s) => {
@@ -119,7 +119,7 @@ pub fn list_with_ids(dir: &Path) -> std::io::Result<Vec<Item>> {
 }
 
 /// The entries of the folder open as `f` (with FILE_LIST_DIRECTORY, synchronous). `dir`: its
-/// path, to ask an entry whose listing has no reparse tag; None (a held folder, RF6-1) takes
+/// path, to ask an entry whose listing has no reparse tag; None (a held folder) takes
 /// such an entry for a link.
 pub fn list_handle(f: &std::fs::File, dir: Option<&Path>) -> std::io::Result<Vec<Item>> {
     use std::os::windows::io::AsRawHandle;
@@ -148,7 +148,7 @@ pub fn list_handle(f: &std::fs::File, dir: Option<&Path>) -> std::io::Result<Vec
 /// One buffer of FileIdBothDirectoryInfo records into `out`. Every record's header and name are
 /// checked to lie inside the buffer before they are read, and each next record to start after
 /// this one's header: a share that hands out a bad offset or name length is ERROR_INVALID_DATA
-/// for the folder, never a read outside the buffer (IN-VibeSync-4).
+/// for the folder, never a read outside the buffer.
 fn records(buf: &[u64], dir: Option<&Path>, out: &mut Vec<Item>) -> std::io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::FILE_ID_BOTH_DIR_INFO;
     let bad = || std::io::Error::from_raw_os_error(13); // ERROR_INVALID_DATA

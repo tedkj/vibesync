@@ -29,10 +29,10 @@ pub struct Pair {
     pub created: i64,
     /// When this pair's sync was last forgotten on purpose (its folders changed in the pair
     /// dialog or by `edit-pair`): unix seconds, 0 never. A marker written before then is no
-    /// memory of a sync (window round 1, review r3).
+    /// memory of a sync.
     pub forgotten: i64,
     /// The generation of the last-sync state that was forgotten then (0: none): a marker of that
-    /// generation is the old sync's, whatever second it was written in (review r4).
+    /// generation is the old sync's, whatever second it was written in.
     pub forgotten_gen: u64,
 }
 
@@ -76,7 +76,7 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 /// An id of another shape from pairs.json (hand-edited or tampered: `..\..\x` would put the
-/// pair's folder outside the app's data, IN-VibeSync-1) becomes one of the app's own, the same
+/// pair's folder outside the app's data) becomes one of the app's own, the same
 /// on every load (FNV-1a of what was there), so the pair stays one pair.
 fn mended_id(id: &str) -> String {
     let h = id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
@@ -84,7 +84,7 @@ fn mended_id(id: &str) -> String {
 }
 
 /// The most a marker or `.owner` tag inside a side (a stick, a share: anyone's) is read: they
-/// are a few hundred bytes; a larger one counts as damaged (IN-VibeSync-2).
+/// are a few hundred bytes; a larger one counts as damaged.
 pub const SMALL_MAX: u64 = 4096;
 
 /// A small file of ours inside a side, at most SMALL_MAX bytes: larger is InvalidData (damaged).
@@ -432,7 +432,7 @@ pub fn marker_bytes(root: &Path, id: &str) -> Option<Vec<u8>> {
 }
 
 /// The marker this sync wrote (`ours`) put back as it was before it (`bytes`; None: there was
-/// none), through the held `.vibesync` (RF6-1): only while it is still the very file this sync
+/// none), through the held `.vibesync`: only while it is still the very file this sync
 /// wrote. One replaced since, or a link at `.vibesync` or `versions`, is refused and left (a
 /// [`crate::held::Refused`] error); `.vibesync` gone: nothing to put back.
 pub fn restore_marker(root: &Path, id: &str, bytes: Option<&[u8]>, ours: &crate::held::Ident) -> std::io::Result<()> {
@@ -468,7 +468,7 @@ pub fn marker_ok(root: &Path, id: &str, side: Side, generation: u64) -> bool {
 }
 
 /// `marker_ok`, telling "no marker, or not this sync's" (Ok(false)) from a marker that is there
-/// but cannot be read right now (Err): unknown, never taken for "missing" (sweep 2, C23).
+/// but cannot be read right now (Err): unknown, never taken for "missing".
 pub fn marker_matches(root: &Path, id: &str, side: Side, generation: u64) -> std::io::Result<bool> {
     match read_small(&crate::scan::long(&marker_path(root, id))) {
         Ok(b) => Ok(serde_json::from_slice::<Marker>(&b).is_ok_and(|m| m.pair == id && m.side == side_name(side) && m.generation == generation && generation != 0)),
@@ -480,7 +480,7 @@ pub fn marker_matches(root: &Path, id: &str, side: Side, generation: u64) -> std
 
 /// The side's marker written whole, in our folder (made if need be, hidden; never the side
 /// itself: a side that went away is not made again as an empty skeleton). Made and renamed into
-/// place through the held `.vibesync` (RF6-1); a link at `.vibesync` or `versions` is refused.
+/// place through the held `.vibesync`; a link at `.vibesync` or `versions` is refused.
 /// `replacing`: the marker this sync wrote earlier, replaced only while it is still that very
 /// file (else refused and left); None: whatever marker is there is replaced. Which file it is.
 pub fn write_marker(root: &Path, id: &str, side: Side, generation: u64, nonce: u64, now: i64, replacing: Option<&crate::held::Ident>) -> std::io::Result<crate::held::Ident> {
@@ -523,7 +523,7 @@ pub fn load_last(dir: &Path) -> Option<Last> {
     read_last(dir).ok().flatten()
 }
 
-/// The last result as the prefs rules read it (sweep 2, C43): Ok(None) when there is none yet,
+/// The last result as the prefs rules read it: Ok(None) when there is none yet,
 /// Err when it is there but cannot be read right now (unknown, never "never synced"); a damaged
 /// one is kept aside as last.json.broken (none from then on: the next sync writes a new one).
 pub fn read_last(dir: &Path) -> std::io::Result<Option<Last>> {
@@ -569,7 +569,7 @@ pub fn try_lock(dir: &Path) -> Result<Lock, (bool, String)> {
     use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, GetFileInformationByHandle, OPEN_ALWAYS};
     std::fs::create_dir_all(dir).map_err(|e| (false, format!("Cannot use {}: {}.", dir.display(), crate::copy::describe(&e))))?;
     let w = crate::host::wide_path(&dir.join("lock"));
-    // Opened as itself (window round 1): a link planted at `lock` is the thing opened and deleted
+    // Opened as itself: a link planted at `lock` is the thing opened and deleted
     // when the handle closes, never what it leads to; it refuses the lock.
     let h = unsafe { CreateFileW(w.as_ptr(), GENERIC_READ | GENERIC_WRITE, 0, std::ptr::null(), OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT, std::ptr::null_mut()) };
     if h == INVALID_HANDLE_VALUE {

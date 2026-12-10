@@ -74,8 +74,8 @@ export component PairList inherits Rectangle {
     in property <bool> inert;
     in property <bool> busy;
     callback picked(int);
-    // Up (-1) or Down (+1) in the list: the pair above or below the shown one (X15A11Y-2).
-    // Rust answers with the row now shown (or -1), for the list to keep it in view (X15R2BC-6).
+    // Up (-1) or Down (+1) in the list: the pair above or below the shown one.
+    // Rust answers with the row now shown (or -1), for the list to keep it in view.
     callback key-moved(int) -> int;
     callback add();
 
@@ -96,7 +96,7 @@ export component PairList inherits Rectangle {
         Rectangle {
             vertical-stretch: 1;
             // A Tab stop, so the keyboard can switch pairs too: Up and Down pick the pair above or
-            // below (X15A11Y-2), as in the plan table.
+            // below, as in the plan table.
             pair-focus := FocusScope {
                 accessible-role: AccessibleRole.list;
                 accessible-label: "Pairs";
@@ -110,7 +110,7 @@ export component PairList inherits Rectangle {
                         return reject;
                     }
                     let i = root.key-moved(d);
-                    // The picked pair's row stays in view (X15R2BC-6), as in Print's lists.
+                    // The picked pair's row stays in view, as in Print's lists.
                     if (i >= 0) {
                         let top = i * 48px;
                         if (top < -list.content-y) {
