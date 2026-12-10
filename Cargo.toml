@@ -1,6 +1,6 @@
 [package]
 name = "vibesync"
-version = "0.2.4"
+version = "0.2.5"
 description = "VibeSync: Two folders kept the same, both ways or one way, with a preview of every change before anything happens."
 authors = ["Ted K. Johansen"]
 license = "AGPL-3.0-only"
