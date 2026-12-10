@@ -651,10 +651,16 @@ impl Services {
     /// A fresh portable copy has no `VibeSync-data` yet, and the shared guard (and the run
     /// machinery) makes only the folders from the data folder down: right before a write into it,
     /// the one above is made. A stick that cannot be written fails in the guard, with its own answer.
-    fn ready(&self) {
+    /// A link at `VibeSync-data` is refused here: the guard's walk goes through a link above the
+    /// data folder, so the command line never writes through one.
+    fn ready(&self) -> Result<(), Failure> {
         if let Some(dir) = &self.portable {
             let _ = crate::portable::make_data_root(dir);
+            if crate::portable::data_root_is_link(dir) {
+                return Err(Failure::refused("VibeSync-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link").with_path(&dir.join(crate::portable::DATA)));
+            }
         }
+        Ok(())
     }
 
     /// What a pair whose folders are chosen now records as its PC (`Pair::machine`): this PC's id
@@ -1185,7 +1191,10 @@ pub fn execute(args: &[OsString], s: &Services) -> (String, i32) {
         }
         prepare(p)
     };
-    core::execute(&APP, args, &world, prepare, |l: Line, call: &Call| body(l, call, s, &off_pc))
+    // Only the folders this copy uses stop its commands: the other place (installed or portable) is
+    // in the protected list, never opened, and never refuses a command of this copy.
+    let used_off: Vec<PathBuf> = off_pc.into_iter().filter(|p| *p == s.paths.config || *p == s.paths.local_data).collect();
+    core::execute(&APP, args, &world, prepare, |l: Line, call: &Call| body(l, call, s, &used_off))
 }
 
 /// What the command came to (`execute`'s body).
@@ -1449,7 +1458,7 @@ fn own_failure(path: &Path, w: guard::WalkRefusal) -> Failure {
 /// writer (a temporary file renamed by the held folder's handle). Two companions never interleave:
 /// they take `pairs.lock` in VibeSync's local folder first (busy, `pairs_busy`). The list written.
 fn change_pairs(s: &Services, f: impl FnOnce(&mut Vec<Pair>) -> Result<(), Failure>) -> Result<Vec<Pair>, Failure> {
-    s.ready();
+    s.ready()?;
     let local = guard::own_folder(&s.paths.local_data, &[], true).map_err(|w| own_failure(&s.paths.local_data, w))?;
     let _lock = match local.lock("pairs.lock") {
         Ok(l) => l,
@@ -3316,7 +3325,7 @@ fn bind(plan: &Plan) -> Option<(String, Vec<String>)> {
 /// its part: no link from the data folder down). None: there is none yet (and `make` is false).
 fn plans_folder(s: &Services, make: bool) -> Result<Option<guard::OwnFolder>, Failure> {
     if make {
-        s.ready();
+        s.ready()?;
     }
     match guard::own_folder(&s.paths.local_data, &["plans"], make) {
         Ok(f) => Ok(Some(f)),
@@ -3862,7 +3871,7 @@ fn walk_side(p: &Pair, side: Side, places: &Saved, s: &Services) -> Result<guard
 /// (as the window's sync makes it), no link of any kind in it.
 fn hold_data(id: &str, s: &Services) -> Result<guard::OwnFolder, Failure> {
     let path = pair::pair_dir(&s.paths.local_data, id);
-    s.ready();
+    s.ready()?;
     let f = match guard::own_folder(&s.paths.local_data, &["pairs", id], true) {
         Ok(f) => f,
         Err(guard::WalkRefusal::Link) => return Err(Failure::refused("The pair's own data folder leads elsewhere through a link, so nothing was synced.", "data_link").with_path(&path)),
@@ -4941,7 +4950,7 @@ fn start_plan(q: &PlanLine, call: &Call, s: &Services) -> Result<J, Failure> {
     let line = core::command_line(call.parsed(), &call.world.cwd);
     let args = |_: &str, _: &Path| line.clone();
     let place = out.map(|o| (o.path.as_path(), call.overwrite));
-    s.ready();
+    s.ready()?;
     let st = cli_runs::start(&cfg, &host, cli_runs::Detach { place, stamp: stamp(s), first: &first, args: &args })?;
     let file = shown_out.unwrap_or_else(|| st.file.clone());
     let (file_text, lossy) = core::lossy_os(file.as_os_str());
@@ -4967,7 +4976,7 @@ fn start_apply(q: &ApplyLine, call: &Call, s: &Services) -> Result<J, Failure> {
     let line = core::command_line(call.parsed(), &call.world.cwd);
     let args = |_: &str, _: &Path| line.clone();
     let place = out.map(|o| (o.path.as_path(), call.overwrite));
-    s.ready();
+    s.ready()?;
     let st = cli_runs::start(&cfg, &host, cli_runs::Detach { place, stamp: stamp(s), first: &first, args: &args })?;
     let file = shown_out.unwrap_or_else(|| st.file.clone());
     let (file_text, lossy) = core::lossy_os(file.as_os_str());
