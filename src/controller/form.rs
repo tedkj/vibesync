@@ -55,9 +55,10 @@ fn probe_key(l: &std::path::Path, r: &std::path::Path) -> String {
 }
 
 impl App {
-    /// The folders a pair may not use: this PC's known folders and VibeSync's own data folders.
+    /// The folders a pair may not use: this PC's known folders and VibeSync's own data folders (in
+    /// both places a copy can keep them).
     fn off(&self) -> pair::Off {
-        pair::Off::for_this_pc(vec![self.env.config.clone(), self.env.local.clone()])
+        pair::Off::for_this_pc(self.place().own)
     }
 
     fn with_form<R>(&self, f: impl FnOnce(&Form) -> R) -> Option<R> {
@@ -164,7 +165,11 @@ impl App {
         };
         let (l, r) = (path(&left, "Left"), path(&right, "Right"));
         let base = st.editing.as_ref().and_then(|id| self.pair(id)).unwrap_or_default();
+        // A new pair, or folders chosen anew: the pair is this PC's (`Pair::machine`).
+        let same = |a: &std::path::Path, b: &std::path::Path| fold(&a.to_string_lossy()) == fold(&b.to_string_lossy());
+        let machine = if base.id.is_empty() || !same(&l, &base.left) || !same(&r, &base.right) { self.saved_on() } else { base.machine.clone() };
         let p = Pair {
+            machine,
             name: name.trim().to_string(),
             left: l,
             right: r,

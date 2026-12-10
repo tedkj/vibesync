@@ -109,6 +109,12 @@ pub fn windows_dir(system: bool) -> Option<PathBuf> {
     (n > 0 && n < buf.len()).then(|| PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]))).filter(|p| p.is_absolute())
 }
 
+/// A path Windows handed over as UTF-16 units, kept exactly (a lone surrogate included).
+pub fn path_from_wide(units: &[u16]) -> PathBuf {
+    use std::os::windows::ffi::OsStringExt;
+    PathBuf::from(std::ffi::OsString::from_wide(units))
+}
+
 /// A path without its `\\?\` (or `\\?\UNC\`) prefix, cut from its exact UTF-16 units (a name
 /// is never round-tripped through a lossy string).
 pub fn plain(path: &Path) -> PathBuf {

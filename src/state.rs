@@ -79,13 +79,19 @@ pub fn new_gen() -> u64 {
 }
 
 impl State {
-    pub fn new(pair: &str, left: &Path, right: &Path) -> State {
-        State { generation: new_gen(), pair: pair.into(), left: left.to_string_lossy().into(), right: right.to_string_lossy().into(), ..State::default() }
+    /// A new state of these two folders. `drive`: a portable copy's drive, whose folders are kept
+    /// as `?:\...` (`pair::kept_folder`), so the state still matches after the stick gets another
+    /// letter.
+    pub fn new(pair: &str, left: &Path, right: &Path, drive: Option<char>) -> State {
+        use crate::pair::kept_folder;
+        State { generation: new_gen(), pair: pair.into(), left: kept_folder(left, drive), right: kept_folder(right, drive), ..State::default() }
     }
 
-    /// Is this the state of these two folders (letter case aside)?
-    pub fn is_of(&self, pair: &str, left: &Path, right: &Path) -> bool {
-        self.pair == pair && fold(&self.left) == fold(&left.to_string_lossy()) && fold(&self.right) == fold(&right.to_string_lossy())
+    /// Is this the state of these two folders (letter case aside)? A folder kept as `?:\...` is
+    /// on `drive` now.
+    pub fn is_of(&self, pair: &str, left: &Path, right: &Path, drive: Option<char>) -> bool {
+        let at = |kept: &str| crate::portable::resolve_root(kept, drive).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| kept.to_string());
+        self.pair == pair && fold(&at(&self.left)) == fold(&left.to_string_lossy()) && fold(&at(&self.right)) == fold(&right.to_string_lossy())
     }
 
     /// The same header (pair, folders, generation), no records.

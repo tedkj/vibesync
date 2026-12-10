@@ -61,7 +61,18 @@ pub struct Env {
     pub fetch: Fetcher<str, Fetched>,
     /// What the check holds the list to: the app, its version, the list's key, the code signer.
     pub release: Release,
+    /// Installed, or a portable copy (and whether its folder can be written).
+    pub place: crate::portable::Mode,
+    /// The other place the app's folders could be (installed or portable): never a side either.
+    pub also: Vec<PathBuf>,
 }
+
+/// What a portable copy still leaves on the PC: the chip's tip says it.
+const PORTABLE_TRACE: &str = "Nothing goes to this PC's profile or registry but the files you sync, and Windows still records that a program ran (Prefetch, recent-programs lists) and the folders you pick.";
+
+/// A portable copy in a folder it cannot write to: said once at start, and Sync stays off (a
+/// sync needs its pair's lock and record on disk).
+const READ_ONLY: &str = "Portable, read-only: settings and pairs will not be kept, and pairs can't be synced from here.";
 
 /// A blocking call the check's worker makes.
 pub type Fetcher<A, R> = Arc<dyn Fn(&A) -> R + Send + Sync>;
@@ -235,7 +246,11 @@ pub(crate) fn mode_of(i: i32) -> Mode {
 impl App {
     pub fn new(ui: &AppWindow, env: Env, prefs: prefs::Store<Prefs>) -> Rc<App> {
         let (tx, rx) = channel();
-        let store = Arc::new(Pairs::new(env.config.join("pairs.json")));
+        let file = env.config.join("pairs.json");
+        let store = Arc::new(match &env.place {
+            crate::portable::Mode::Installed => Pairs::new(file),
+            m => Pairs::portable(file, m.dir().and_then(crate::portable::drive_of), m.read_only()),
+        });
         let view = Rc::new(RefCell::new(table::TableView::new(env.zone.clone())));
         let model = Rc::new(SyncModel::new(view.clone()));
         let own = prefs.load();
@@ -279,10 +294,32 @@ impl App {
         app.wire(ui);
         ui.set_check_rows(ModelRc::from(app.check_rows.clone()));
         app.show_rows(&Rows::idle());
-        // About's version line. VibeSync has no portable mode: it is always installed.
+        // About's version line, the Portable chip and its tip.
         let bits = if cfg!(target_pointer_width = "64") { "64-bit" } else { "32-bit" };
-        ui.set_about_line(SharedString::from(format!("version {} · {bits} · installed for you", crate::VERSION)));
+        let how = if app.env.place.portable() { "portable" } else { "installed for you" };
+        ui.set_about_line(SharedString::from(format!("version {} · {bits} · {how}", crate::VERSION)));
+        ui.set_portable(app.env.place.portable());
+        let data = app.env.place.dir().map(|d| crate::format::shown(&d.join(crate::portable::DATA).to_string_lossy())).unwrap_or_default();
+        ui.set_portable_tip(SharedString::from(match &app.env.place {
+            crate::portable::Mode::Portable { .. } => format!("Settings and pairs are kept in {data}. {PORTABLE_TRACE}"),
+            crate::portable::Mode::ReadOnly { .. } => format!("{data} cannot be written: settings and pairs are kept until VibeSync closes, and pairs can't be synced from here. {PORTABLE_TRACE}"),
+            crate::portable::Mode::Installed => String::new(),
+        }));
         app
+    }
+
+    /// What the pair checks need from where this copy keeps its files: its own folders in both
+    /// places (no side may be among them), a portable copy's drive and this PC's id.
+    pub(crate) fn place(&self) -> pair::Place {
+        let mut own = vec![self.env.config.clone(), self.env.local.clone()];
+        own.extend(self.env.also.iter().cloned());
+        pair::Place { own, drive: self.env.place.dir().and_then(crate::portable::drive_of), machine: crate::portable::machine_id() }
+    }
+
+    /// What a pair whose folders are chosen now records as its PC (`Pair::machine`): this PC's id
+    /// when portable, nothing when installed.
+    pub(crate) fn saved_on(&self) -> String {
+        if self.env.place.portable() { crate::portable::machine_id().unwrap_or_default() } else { String::new() }
     }
 
     pub(crate) fn ui(&self) -> Option<AppWindow> {
@@ -318,6 +355,9 @@ impl App {
     pub fn boot(&self) {
         if self.prefs.broken() {
             self.toast("prefs.json could not be read: the settings are back to their defaults, and the old file will be kept as prefs.json.broken.", ToastKind::Error);
+        }
+        if self.env.place.read_only() {
+            self.toast(READ_ONLY, ToastKind::Info);
         }
         match self.store.load(10) {
             Ok((v, warn)) => {
@@ -779,8 +819,9 @@ impl App {
         self.model.reset();
         let data = self.data_dir(&p.id);
         let send = self.sender();
+        let place = self.place();
         std::thread::spawn(move || {
-            let result = run::compare(&p, &data, &ctl);
+            let result = run::compare(&p, &data, &place, &ctl);
             send(Msg::Compared { seq, result: Box::new(result) });
         });
         self.refresh();
@@ -816,7 +857,8 @@ impl App {
 
     pub(crate) fn can_sync(&self) -> bool {
         let v = self.view.borrow();
-        !self.busy() && v.shown.as_ref().is_some_and(|s| s.outcomes.is_none() && !s.stale && s.plan.has_work())
+        // A read-only portable copy compares but never syncs (no lock or record could be kept).
+        !self.busy() && !self.env.place.read_only() && v.shown.as_ref().is_some_and(|s| s.outcomes.is_none() && !s.stale && s.plan.has_work())
     }
 
     pub fn sync(&self) {
@@ -848,8 +890,9 @@ impl App {
         *self.work.borrow_mut() = Work::Syncing { seq, ctl: ctl.clone() };
         let data = self.data_dir(&p.id);
         let (zone, now, send) = (self.env.zone.clone(), self.now(), self.sender());
+        let drive = self.place().drive;
         std::thread::spawn(move || {
-            let req = run::Request { pair: &p, plan: &plan, data: &data, generation, zone: &*zone, now, anyway };
+            let req = run::Request { pair: &p, plan: &plan, data: &data, generation, zone: &*zone, now, anyway, drive };
             let report = run::sync(&req, &ctl, &out);
             drop(plan);
             send(Msg::Synced { seq, report });
@@ -875,6 +918,16 @@ impl App {
         if report.started || report.outcome != Outcome::Ok {
             self.lasts.borrow_mut().insert(id.clone(), Last { when: self.now(), outcome: report.outcome, line: report.message.clone() });
             self.last_unread.borrow_mut().remove(&id);
+        }
+        // A one-way pair from another PC, synced here on the person's own press: it is this PC's
+        // from now on.
+        let here = crate::portable::machine_id();
+        if report.started
+            && let Some(mut p) = self.pair(&id)
+            && p.from_another_pc(here.as_deref())
+        {
+            p.machine = here.unwrap_or_default();
+            self.change_pairs(Change::Put(p));
         }
         let refused = !report.started;
         {
@@ -1043,6 +1096,7 @@ impl App {
             }
         }
         let note = self.note.borrow().clone();
+        let note = if self.env.place.portable() && !note.is_empty() { format!("Portable · {note}") } else { note };
         ui.set_status_left(crate::format::shown(&note).into());
         ui.set_status_warn(false);
         let right = {
@@ -1132,8 +1186,9 @@ impl App {
         self.check.borrow_mut().check_rx = Some(rx);
         ui.set_checking(true);
         let (inspect, fetch, release) = (self.env.inspect.clone(), self.env.fetch.clone(), self.env.release.clone());
-        // VibeSync has no portable mode: it is always installed, so the uninstaller is checked too.
-        let installed = true;
+        // An installed copy has its uninstaller and command line checked too; a portable one, its
+        // exe alone.
+        let installed = !self.env.place.portable();
         std::thread::spawn(move || {
             let local = inspect(&installed);
             // The exe updated or replaced under this one while it ran: nothing to compare.

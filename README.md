@@ -33,13 +33,24 @@ side's time looks the same, and only Compare by "Content" catches it.
   new one).
 - Old versions of the files a sync replaced or removed, in a `.vibesync` folder inside each synced
   folder.
+- Run from a USB stick (or with a file named `portable` next to the exe) it keeps them in
+  `VibeSync-data` beside the exe instead, and writes nothing to the PC's profile or registry
+  besides the files you sync. Windows itself still records that a program ran (Prefetch,
+  recent-programs lists) and the folders you pick. A folder on the stick's own drive is saved
+  without its letter, so a pair still works when the stick gets another letter; folders on other
+  drives are saved as typed. A one-way pair (Mirror or Update) made on another PC says so before
+  you sync it, since a folder such as `C:\Users\...` is another folder on this PC; once synced here,
+  it is this PC's. VibeSync's own data folder can't be a side, so neither can the stick's root or
+  the folder that holds the exe. On a stick that can't be written, the saved settings and pairs are
+  read, changes last until VibeSync closes, and pairs can be compared but not synced.
 - The installer adds a Start menu shortcut and an entry in Installed apps. Uninstalling removes
   `VibeSync.exe`, `VibeSync-cli.exe`, the uninstaller, the licence files, the shortcut, the install
   folder (by default `%LOCALAPPDATA%\Programs\VibeSync`) when nothing else is left in it, and the
   Installed apps entry (`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\VibeSync`). It
   leaves your pairs in `%APPDATA%\com.tedkj.vibesync`, the last-sync state and the command line's
   plans and runs in `%LOCALAPPDATA%\com.tedkj.vibesync`, and each folder's `.vibesync` with its old
-  versions. Delete those yourself to remove everything.
+  versions. A `VibeSync-data` folder beside the exe stays too, and the uninstaller says where it
+  is. Delete those yourself to remove everything.
 
 ## What it connects to
 
@@ -270,6 +281,11 @@ Get-FileHash .\VibeSync_0.2.4_x64-setup.exe
 Builds are not reproducible yet. The hash and the signature show that your download is the
 published file. They do not show that it was built from this source.
 
+There is a portable copy too, `VibeSync_<version>_x64-portable.zip`, on the same release page: the
+same two signed exes with a file named `portable` beside them, and no installer. Unzip it anywhere
+and start `VibeSync.exe`; it keeps what it saves in `VibeSync-data` next to the exe. Its SHA-256 is in
+`SHA256SUMS.txt` as well.
+
 ## Building from source
 
 You need Rust on Windows (the MSVC target). `rust-toolchain.toml` pins Rust 1.99.1, and rustup
@@ -292,7 +308,7 @@ the UI toolkit (Slint) pulls in. Those have no fixed version upstream yet.
 ### Building the installer
 
 `installer\build.ps1` builds the app and its installer,
-`target\release\bundle\VibeSync_<version>_x64-setup.exe`. It needs the official NSIS 3.13:
+`target\release\bundle\VibeSync_<version>_x64-setup.exe`, and the portable zip beside it. It needs the official NSIS 3.13:
 download `nsis-3.13.zip` from SourceForge (SHA-256
 `ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8`) and unpack it to
 `_tools\nsis-3.13` in the folder that holds this repository. The script checks that whole folder

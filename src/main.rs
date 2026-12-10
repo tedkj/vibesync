@@ -119,19 +119,33 @@ fn main() -> Result<(), slint::PlatformError> {
         vibesync::launch::Start::Dropped(note) => Some(note),
         vibesync::launch::Start::Refused => std::process::exit(2),
     };
+    // Portable or installed, decided once from the exe's final path (a junction or subst drive
+    // resolved), before any store is made: a portable copy keeps everything in VibeSync-data
+    // beside the exe; one whose folder cannot be written reads what is there and writes nothing.
+    let exe = vibesync::portable::final_path(&std::env::current_exe().unwrap_or_default());
     #[allow(unused_mut)]
-    let mut paths = vibesync::host::paths();
+    let mut mode = vibesync::portable::detect(&exe);
+    let installed = vibesync::host::paths();
+    let beside = exe.parent().map(vibesync::portable::paths);
+    #[allow(unused_mut)]
+    let (mut paths, mut also) = match mode.dir() {
+        Some(dir) => (vibesync::portable::paths(dir), vec![installed.config, installed.local_data]),
+        None => (installed, beside.map(|b| vec![b.config, b.local_data]).unwrap_or_default()),
+    };
     // Live checks and measurements only: the app's folders in a place of the developer's choosing,
-    // so nothing touches the real profile. Never in a shipped build.
+    // so nothing touches the real profile. It wins over portable. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
     if let Some(home) = std::env::var_os("VIBESYNC_DEV_HOME").map(std::path::PathBuf::from) {
         paths = vibesync::host::Paths { config: home.join("config"), local_data: home.join("local") };
+        mode = vibesync::portable::Mode::Installed;
+        also = Vec::new();
     }
     // The probe hands back the value it was asked about, and `main` goes on with that one only: the
     // old binding is gone (`dev_probe`).
     #[cfg(feature = "dev-hooks")]
     let paths = dev_probe(paths);
-    let prefs = vibesync::prefs::Store::new(paths.config.join("prefs.json"));
+    let file = paths.config.join("prefs.json");
+    let prefs = if mode.read_only() { vibesync::prefs::Store::memory_only(file) } else { vibesync::prefs::Store::new(file) };
     let ui = vibesync::window(prefs.clone())?;
     // The one place that names the real release-list fetcher (tests/pe.rs checks it): every test
     // hands the controller a fake, so no test goes online. This exe's unit-test build has no
@@ -172,6 +186,8 @@ fn main() -> Result<(), slint::PlatformError> {
         inspect: Arc::new(move |installed: &bool| vibesync::trust::inspect_from(started, &vibesync::trust::own_exe(), *installed)),
         fetch,
         release: vibesync::check::Release::this(),
+        place: mode,
+        also,
     };
     let app = App::new(&ui, env, prefs.clone());
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));

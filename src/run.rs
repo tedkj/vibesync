@@ -159,8 +159,9 @@ fn side_missing_known(side: Side, root: &Path, connected: bool) -> String {
     if connected { format!("Cannot find the {w} folder {} (moved or deleted?).", root.display()) } else { format!("{} is not connected right now (the {w} folder).", crate::scan::root_of(root).display()) }
 }
 
-/// Make the plan for a pair. `data`: the pair's own folder (its state).
-pub fn compare(p: &Pair, data: &Path, ctl: &Control) -> Result<Compared, String> {
+/// Make the plan for a pair. `data`: the pair's own folder (its state); `place`: where this copy
+/// keeps its files (no side may be among them) and its drive, for a state kept as `?:\...`.
+pub fn compare(p: &Pair, data: &Path, place: &pair::Place, ctl: &Control) -> Result<Compared, String> {
     ctl.set(|l| *l = Live { phase: Phase::Comparing, ..Live::default() });
     for side in [Side::Left, Side::Right] {
         if !is_dir(p.root(side)) {
@@ -170,10 +171,7 @@ pub fn compare(p: &Pair, data: &Path, ctl: &Control) -> Result<Compared, String>
     // Checked again here (a pair saved before the pair dialog looked, a junction made since): a
     // folder synced into itself would nest one level deeper at every sync.
     // A folder a new pair could not use (a pair saved before that rule) is said, never refused.
-    let off = pair::Off::for_this_pc({
-        let paths = crate::host::paths_unverified();
-        vec![paths.config, paths.local_data]
-    });
+    let off = pair::Off::for_this_pc(place.own.clone());
     let pr = pair::probe(&p.left, &p.right, &off);
     if let Some(why) = if pr.one_folder { Some(pair::ONE_FOLDER.to_string()) } else { pr.nested.map(pair::nested_error) } {
         return Err(format!("{why} Nothing was compared; change the pair's folders."));
@@ -199,10 +197,10 @@ pub fn compare(p: &Pair, data: &Path, ctl: &Control) -> Result<Compared, String>
             Ok(state::Loaded::Damaged(msg)) => notes.push(msg),
             Ok(state::Loaded::Some(s)) => {
                 generation = Some(s.generation);
-                state_says = s.is_of(&p.id, &p.left, &p.right) && !s.is_empty();
+                state_says = s.is_of(&p.id, &p.left, &p.right, place.drive) && !s.is_empty();
                 // A marker that cannot be read right now is unknown: no compare, never "missing".
                 let mut matches = [true, true];
-                if s.is_of(&p.id, &p.left, &p.right) {
+                if s.is_of(&p.id, &p.left, &p.right, place.drive) {
                     for (k, sd) in [Side::Left, Side::Right].into_iter().enumerate() {
                         match pair::marker_matches(p.root(sd), &p.id, sd, s.generation) {
                             Ok(m) => matches[k] = m,
@@ -213,7 +211,7 @@ pub fn compare(p: &Pair, data: &Path, ctl: &Control) -> Result<Compared, String>
                         }
                     }
                 }
-                if !s.is_of(&p.id, &p.left, &p.right) {
+                if !s.is_of(&p.id, &p.left, &p.right, place.drive) {
                     notes.push("The pair's folders changed since its last sync, so this is compared as a first sync: nothing is removed.".into());
                 } else if let Some(side) = [Side::Left, Side::Right].into_iter().zip(matches).find(|(_, m)| !m).map(|(sd, _)| sd) {
                     let w = if side == Side::Left { "left" } else { "right" };
@@ -251,6 +249,9 @@ pub fn compare(p: &Pair, data: &Path, ctl: &Control) -> Result<Compared, String>
         let w = if sd == Side::Left { "left" } else { "right" };
         notes.retain(|n| !n.starts_with(&format!("The {w} folder is not as this pair last synced it")));
         notes.push(emptied_text(sd, copies_into(&plan, sd)));
+    }
+    if p.from_another_pc(place.machine.as_deref()) {
+        notes.push(pair::FROM_ANOTHER_PC.into());
     }
     Ok(Compared { plan, notes, generation, emptied })
 }
@@ -359,6 +360,8 @@ pub struct Request<'a> {
     /// command line's --sync-anyway); None: nothing. A plan the safety stop holds at more than
     /// that is refused before anything is written, whoever calls the engine.
     pub anyway: Option<Hold>,
+    /// A portable copy's drive: the state keeps a side on it as `?:\...` (`State::new`).
+    pub drive: Option<char>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1556,7 +1559,7 @@ impl Exec<'_> {
     fn new_state(&self) -> State {
         let p = self.plan();
         let pair = self.req.pair;
-        let mut s = State::new(&pair.id, &pair.left, &pair.right);
+        let mut s = State::new(&pair.id, &pair.left, &pair.right, self.req.drive);
         let two = p.mode == Mode::TwoWay;
         let meta = |e: Option<Ent>| e.map(|e| e.meta()).unwrap_or_default();
         let st_meta = |s: &Stat| Meta { size: s.size, mtime: s.mtime, id: s.id };

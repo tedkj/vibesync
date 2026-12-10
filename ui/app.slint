@@ -1,6 +1,6 @@
 // VibeSync's main window. Layout and drawing only; every decision is made in Rust.
 
-import { Theme, Type, Icons, Icon, Chamfer, IconButton, Button, ButtonKind, Segmented, ProgressBar, TipLayer, Toast, ToastKind, MenuEntry } from "@vibeware";
+import { Theme, Type, Icons, Icon, Chamfer, IconButton, Button, ButtonKind, Segmented, ProgressBar, TipLayer, Toast, ToastKind, MenuEntry, TipArea } from "@vibeware";
 import { Brand, AboutDialog, CheckRow } from "brand.slint";
 import { PairRow, SyncRow, Total, Chip, ChipLine, Note, Banner, Fmt, Form } from "types.slint";
 import { AppIcons, Act, PathBox } from "parts.slint";
@@ -15,6 +15,36 @@ export struct ToastItem {
     text: string,
     kind: ToastKind,
     action: string,
+}
+
+// "Portable": the copy runs from a stick, settings and pairs beside the exe (VibeRepos').
+component Badge inherits Rectangle {
+    in property <string> text;
+    in property <string> tooltip;
+    height: 22px;
+    width: lay.preferred-width;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    accessible-description: root.tooltip;
+    Chamfer {
+        width: 100%;
+        height: 100%;
+        stroke: Theme.line-strong;
+        cut: 5px;
+    }
+    lay := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.text;
+            font-family: Type.mono;
+            font-size: Type.small;
+            color: Theme.ink-2;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+    TipArea { tooltip: root.tooltip; }
 }
 
 component BannerLine inherits Rectangle {
@@ -74,6 +104,8 @@ export component AppWindow inherits Window {
     in-out property <bool> about-open;
     // About's version line and its install check (the controller's words and states).
     in property <string> about-line;
+    in property <bool> portable;
+    in property <string> portable-tip;
     in property <[CheckRow]> check-rows;
     in property <bool> checking;
     in property <bool> checked;
@@ -183,6 +215,10 @@ export component AppWindow inherits Window {
                     spacing: 8px;
                     Brand {}
                     Rectangle { horizontal-stretch: 1; }
+                    if root.portable: VerticalLayout {
+                        alignment: center;
+                        Badge { text: "Portable"; tooltip: root.portable-tip; }
+                    }
                     VerticalLayout {
                         alignment: center;
                         IconButton {

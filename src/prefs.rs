@@ -44,6 +44,11 @@ pub struct Store<T> {
     /// Stopped (`stop`, at exit when `finish` gave up): nothing more is written but a write
     /// already inside `write_atomic` (whole or not at all).
     stopped: Arc<AtomicBool>,
+    /// Reads the file and never writes it (a portable copy whose folder cannot be written): the
+    /// changes go onto the prefs in memory.
+    memory_only: bool,
+    /// A memory-only store's changes were put on: `load` hands back those, not the file.
+    applied: Arc<AtomicBool>,
 }
 
 /// How long the window waits at exit for the last prefs save (`finish`), as the family's apps.
@@ -62,6 +67,8 @@ impl<T> Clone for Store<T> {
             went_bad: self.went_bad.clone(),
             waker: self.waker.clone(),
             stopped: self.stopped.clone(),
+            memory_only: self.memory_only,
+            applied: self.applied.clone(),
         }
     }
 }
@@ -135,7 +142,19 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
             went_bad: Default::default(),
             waker: Default::default(),
             stopped: Default::default(),
+            memory_only: false,
+            applied: Default::default(),
         }
+    }
+
+    /// A store that reads `path` and never writes it (nor sets a garbled one aside): a portable
+    /// copy in a folder it cannot write to. Changes last until the app closes.
+    pub fn memory_only(path: PathBuf) -> Store<T> {
+        Store { memory_only: true, ..Store::new(path) }
+    }
+
+    pub fn is_memory_only(&self) -> bool {
+        self.memory_only
     }
 
     pub fn path(&self) -> &Path {
@@ -145,8 +164,15 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
     /// The prefs, defaults when missing, garbled or unreadable now. Reads only; a garbled file
     /// is noted (`broken`) and kept aside by the first write.
     pub fn load(&self) -> T {
+        if self.memory_only && self.applied.load(Ordering::SeqCst) {
+            return lock(&self.own).clone();
+        }
         let v = match std::fs::read(&self.path) {
             Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|_| {
+                // Memory only: a garbled file is never set aside, so nothing is said of it.
+                if self.memory_only {
+                    return T::default();
+                }
                 self.broken.store(true, Ordering::Relaxed);
                 self.noted.store(true, Ordering::SeqCst);
                 T::default()
@@ -235,6 +261,16 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         }
         let n = lock(&self.changes).len();
         if n == 0 {
+            return;
+        }
+        // Memory only: the changes go onto the prefs in memory, nothing is read or written.
+        if self.memory_only {
+            let todo: Vec<Change<T>> = lock(&self.changes).drain(..n).collect();
+            let mut own = lock(&self.own);
+            for f in &todo {
+                f(&mut own);
+            }
+            self.applied.store(true, Ordering::SeqCst);
             return;
         }
         let base = match std::fs::read(&self.path) {

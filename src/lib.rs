@@ -19,6 +19,7 @@ pub mod host;
 pub mod launch;
 pub mod pair;
 pub mod plan;
+pub mod portable;
 pub mod prefs;
 pub mod run;
 pub mod scan;

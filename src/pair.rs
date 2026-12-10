@@ -34,6 +34,11 @@ pub struct Pair {
     /// The generation of the last-sync state that was forgotten then (0: none): a marker of that
     /// generation is the old sync's, whatever second it was written in.
     pub forgotten_gen: u64,
+    /// The PC a portable copy saved this pair on (`portable::machine_id`), empty when an
+    /// installed copy saved it. A one-way pair from another PC is said to be from there until it
+    /// is synced on this one, which makes it this PC's.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub machine: String,
 }
 
 impl Default for Pair {
@@ -51,6 +56,7 @@ impl Default for Pair {
             created: 0,
             forgotten: 0,
             forgotten_gen: 0,
+            machine: String::new(),
         }
     }
 }
@@ -62,7 +68,59 @@ impl Pair {
             Side::Right => &self.right,
         }
     }
+
+    /// The pair as pairs.json keeps it: a side on a portable copy's own drive (`drive`) as
+    /// `?:\...`, so it follows the stick to another letter; every other side as typed.
+    pub fn kept(&self, drive: Option<char>) -> Pair {
+        let mut p = self.clone();
+        p.left = PathBuf::from(kept_folder(&p.left, drive));
+        p.right = PathBuf::from(kept_folder(&p.right, drive));
+        p
+    }
+
+    /// The pair as read from pairs.json: a side kept as `?:\...` on the drive the copy is on now
+    /// (left as kept when the copy has no drive letter: it is then not found, and said so).
+    pub fn resolved(mut self, drive: Option<char>) -> Pair {
+        for root in [&mut self.left, &mut self.right] {
+            if let Some(path) = root.to_str().and_then(|k| crate::portable::resolve_root(k, drive)) {
+                *root = path;
+            }
+        }
+        self
+    }
+
+    /// A one-way pair a portable copy saved on another PC (`machine`, this PC's id `here`): its
+    /// folders were chosen there, and a fixed-disk folder such as `C:\Users\...` is another folder
+    /// here, which a mirror would copy over the right.
+    pub fn from_another_pc(&self, here: Option<&str>) -> bool {
+        self.mode != Mode::TwoWay && !self.machine.is_empty() && here.is_some_and(|h| h != self.machine)
+    }
 }
+
+/// A folder as pairs.json and a pair's sync record keep it (`portable::keep_root`); a path that
+/// is not Unicode as it is.
+pub fn kept_folder(folder: &Path, drive: Option<char>) -> String {
+    match folder.to_str() {
+        Some(s) => crate::portable::keep_root(s, drive),
+        None => folder.to_string_lossy().into_owned(),
+    }
+}
+
+/// What the pair checks need from where this copy keeps its files.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Place {
+    /// VibeSync's own data folders, in both places a copy can keep them (installed and portable):
+    /// no side may be one, hold one or be inside one.
+    pub own: Vec<PathBuf>,
+    /// A portable copy's drive letter: a side on it is kept as `?:\...` (`Pair::kept`).
+    pub drive: Option<char>,
+    /// This PC's id (`portable::machine_id`): a one-way pair saved on another PC is said to be
+    /// from there (`Pair::from_another_pc`).
+    pub machine: Option<String>,
+}
+
+/// The note a one-way pair from another PC gets (`Pair::from_another_pc`) before it syncs.
+pub const FROM_ANOTHER_PC: &str = "This pair was made on another PC: its folders may not be the ones you mean on this one. Check the preview before you sync; once synced here, it is this PC's.";
 
 /// A short random id (pair folders and markers are named by it).
 pub fn new_id() -> String {
@@ -648,6 +706,11 @@ pub struct Pairs {
     /// Stopped (`stop`, at exit when `finish` gave up): nothing more is written but a write
     /// already inside `write_atomic` (whole or not at all).
     stopped: AtomicBool,
+    /// A portable copy's drive: sides on it are kept as `?:\...` and found again on read.
+    drive: Option<char>,
+    /// A portable copy in a folder it cannot write to: the list is read, the window's changes go
+    /// onto it in memory, and nothing is written.
+    memory_only: bool,
 }
 
 /// A lock that a panic elsewhere does not turn into a second one.
@@ -657,7 +720,17 @@ fn locked<X>(m: &Mutex<X>) -> MutexGuard<'_, X> {
 
 impl Pairs {
     pub fn new(path: PathBuf) -> Pairs {
-        Pairs { path, unreadable: Default::default(), changes: Default::default(), own: Default::default(), write: Default::default(), stopped: Default::default() }
+        Pairs { path, unreadable: Default::default(), changes: Default::default(), own: Default::default(), write: Default::default(), stopped: Default::default(), drive: None, memory_only: false }
+    }
+
+    /// The store of a portable copy on `drive` (`Pair::kept`); with `memory_only`, one that never
+    /// writes (its folder cannot be written).
+    pub fn portable(path: PathBuf, drive: Option<char>, memory_only: bool) -> Pairs {
+        Pairs { drive, memory_only, ..Pairs::new(path) }
+    }
+
+    pub fn is_memory_only(&self) -> bool {
+        self.memory_only
     }
 
     /// pairs.json read, `tries` tries 100 ms apart while it is there but cannot be read. Moves
@@ -683,7 +756,7 @@ impl Pairs {
         };
         self.unreadable.store(false, Ordering::SeqCst);
         Ok(match std::str::from_utf8(&bytes).ok().and_then(|t| serde_json::from_str::<Vec<Pair>>(t).ok()) {
-            Some(v) => OnDisk::List(v.into_iter().map(Self::tidy).collect()),
+            Some(v) => OnDisk::List(v.into_iter().map(|p| Self::tidy(p).resolved(self.drive)).collect()),
             None => OnDisk::Damaged,
         })
     }
@@ -756,6 +829,17 @@ impl Pairs {
         if todo.is_empty() {
             return Flushed::Nothing;
         }
+        // Memory only: the changes go onto the list as loaded, nothing is read again or written,
+        // and no pair's folder is removed.
+        if self.memory_only {
+            let mut list = locked(&self.own).clone();
+            for c in &todo {
+                c.apply(&mut list);
+            }
+            locked(&self.changes).drain(..todo.len());
+            *locked(&self.own) = list.clone();
+            return Flushed::Saved { list, done: todo.len(), warn: None };
+        }
         let (base, warn) = match self.read(5) {
             Ok(OnDisk::List(v)) => (v, None),
             Ok(OnDisk::Missing) => (locked(&self.own).clone(), None),
@@ -822,6 +906,10 @@ impl Pairs {
         if self.unreadable() {
             return Err(std::io::Error::other("the list of pairs on disk could not be read, so nothing is saved over it"));
         }
-        crate::prefs::write_atomic(&self.path, &serde_json::to_vec_pretty(pairs).unwrap())
+        if self.memory_only {
+            return Ok(());
+        }
+        let kept: Vec<Pair> = pairs.iter().map(|p| p.kept(self.drive)).collect();
+        crate::prefs::write_atomic(&self.path, &serde_json::to_vec_pretty(&kept).unwrap())
     }
 }

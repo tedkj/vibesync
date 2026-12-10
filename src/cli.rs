@@ -210,10 +210,10 @@ const PLAN_ID_ARG: Arg = Arg {
 
 const PAIRS: Cmd = Cmd {
     name: "pairs",
-    purpose: "The pairs saved in the VibeSync window: each one's two folders exactly as saved, how it syncs, what it leaves out, its last sync's result and whether it is syncing right now. Neither folder of any pair is opened.",
+    purpose: "The pairs saved in the VibeSync window: each one's two folders as saved (a portable copy's on its own drive under that drive's letter now), how it syncs, what it leaves out, its last sync's result and whether it is syncing right now. Neither folder of any pair is opened.",
     options: &[core::limit(1, 1000, 100, "How many pairs are listed.")],
     examples: &["pairs", "pairs --limit 10 --out pairs.json"],
-    result: "summary (counts only, never a name or a path), settings (pairs.json read, missing, damaged or unreadable: missing, damaged and unreadable all list no pair), pairs [ { id, name, usable (false: the window gives it an id of its own when it next saves it; plan and versions do not take it), unusable (unusable_values, null when usable), left { path (exactly as saved), share (a \\\\server\\share path), path_state (path_state_values: ok, or the path rule's word for a saved path that is never opened) }, right { the same }, mode (mode_values), compare (compare_values), exclusions [ the names and patterns left out, as saved ], keep_days (how long old versions are kept, 0: always), compare_on_open, busy (a sync of this pair is under way in a VibeSync window right now; a lock file a power cut left behind reads as one until the window syncs that pair once), last { when, outcome (outcome_values), line (the window's own result line) } (null when there is none), last_state (last_state_values) } ], pairs_total, more.",
+    result: "summary (counts only, never a name or a path), settings (pairs.json read, missing, damaged or unreadable: missing, damaged and unreadable all list no pair), pairs [ { id, name, usable (false: the window gives it an id of its own when it next saves it; plan and versions do not take it), unusable (unusable_values, null when usable), left { path (as saved; on a portable copy's own drive, under its letter now), share (a \\\\server\\share path), path_state (path_state_values: ok, or the path rule's word for a saved path that is never opened) }, right { the same }, mode (mode_values), compare (compare_values), exclusions [ the names and patterns left out, as saved ], keep_days (how long old versions are kept, 0: always), compare_on_open, busy (a sync of this pair is under way in a VibeSync window right now; a lock file a power cut left behind reads as one until the window syncs that pair once), last { when, outcome (outcome_values), line (the window's own result line) } (null when there is none), last_state (last_state_values) } ], pairs_total, more.",
     values: &[("settings", SETTINGS_VALUES), ("unusable", UNUSABLE_VALUES), ("path_state", PATH_STATE_VALUES), ("mode", MODE_WORDS), ("compare", COMPARE_WORDS), ("outcome", OUTCOME_VALUES), ("last_state", LAST_STATE_VALUES)],
     ..Cmd::EMPTY
 };
@@ -277,7 +277,7 @@ const VERSIONS: Cmd = Cmd {
 };
 
 /// What `add-pair` and `edit-pair` answer: the pair as saved.
-const PAIR_RESULT: &str = "summary (the pair's name, cleaned, and what changed; never a path), pair { id, name, left, right (exactly as saved), mode (mode_values), compare (compare_values), exclusions [ as saved ], keep_days, compare_on_open }, changed [ the settings that changed: name, left, right, mode, compare, exclusions, keep_days, compare_on_open ] (edit-pair), first_sync_next (edit-pair: a folder changed, so the pair's last-sync state and last result were taken away, as the window does: a two-way pair's next sync is a first sync, which removes nothing; a mirror's next sync still removes on the right what the left lacks).";
+const PAIR_RESULT: &str = "summary (the pair's name, cleaned, and what changed; never a path), pair { id, name, left, right (as saved; on a portable copy's own drive, under its letter now), mode (mode_values), compare (compare_values), exclusions [ as saved ], keep_days, compare_on_open }, changed [ the settings that changed: name, left, right, mode, compare, exclusions, keep_days, compare_on_open ] (edit-pair), first_sync_next (edit-pair: a folder changed, so the pair's last-sync state and last result were taken away, as the window does: a two-way pair's next sync is a first sync, which removes nothing; a mirror's next sync still removes on the right what the left lacks).";
 
 const PAIR_NOTES: &[&str] = &[
     "Refused, nothing saved: pair_check (the window's own check of the pair says no: error.detail has its words), same_folder, nested (one folder inside the other, also by a link), system_folder (a folder that is the Windows drive's root, your user folder or one above it, or in Windows or Program Files; other drive roots are fine; a pair saved before this rule keeps its folders), own_folder (a folder that is, holds or is inside VibeSync's own data folder), name_taken, pair_exists (another pair syncs these two folders), side_missing, not_connected, side_link (a folder's path goes through a link, which the command line never follows), the path rule's words for a folder (a share is taken on a server one of the saved pairs names or with a drive letter mapped to it), pairs_damaged, pairs_unreadable, syncing (the pair is being synced right now), busy (state pairs_busy: another VibeSync-cli.exe is changing the pairs), link or another own-folder word (edit-pair: the pair's own data folder, where its old state is taken away first, is not a plain folder of VibeSync's).",
@@ -555,8 +555,14 @@ pub type LookFn = Box<dyn Fn(&Path) -> std::io::Result<bool>>;
 /// What the commands use from the outside world: the real ones in `main`, fakes in the tests.
 pub struct Services {
     /// The app's own folders (`folders`): pairs.json in `config`, each pair's own folder in
-    /// `local_data\pairs`; nothing is written into any.
+    /// `local_data\pairs`, the plans and runs below `local_data`.
     pub paths: crate::host::Paths,
+    /// A portable copy's exe folder: its `VibeSync-data` is made right before the first write, and
+    /// a side on its drive is kept as `?:\...`.
+    pub portable: Option<PathBuf>,
+    /// The other place the window's folders could be (installed or portable): never written into,
+    /// never a side.
+    pub also: Vec<PathBuf>,
     /// `--out`: the file written whole or not at all (`cli_guard::write_output`).
     pub write: Box<core::Writer>,
     /// What is at a path now (`cli_guard::probe`), asked only of a path the path rule took.
@@ -603,13 +609,15 @@ pub type Spawn = Box<dyn Fn(&[OsString], &Path) -> Result<cli_runs::Process, Str
 
 impl Services {
     /// The real services: Windows' own answers, these folders.
-    pub fn system(paths: crate::host::Paths) -> Services {
+    pub fn system(home: Home) -> Services {
         let elevated = guard::elevation();
         Services {
             spawn: Box::new(cli_runs::spawn_detached),
             alive: Box::new(cli_runs::process_alive),
             now_ms: Box::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)),
-            paths,
+            paths: home.paths,
+            portable: home.portable,
+            also: home.also,
             write: Box::new(guard::write_output),
             probe: Box::new(guard::probe),
             look: Box::new(|p: &Path| std::fs::symlink_metadata(p).map(|m| m.file_type().is_symlink())),
@@ -625,6 +633,34 @@ impl Services {
             depth_cap: DEPTH_CAP,
             plan_cap: PLAN_CAP,
         }
+    }
+
+    /// VibeSync's own folders: settings, local data, and the other place they could be (installed
+    /// or portable), so an output goes into neither and no side is among them.
+    fn own(&self) -> Vec<PathBuf> {
+        let mut own = vec![self.paths.config.clone(), self.paths.local_data.clone()];
+        own.extend(self.also.iter().cloned());
+        own
+    }
+
+    /// A portable copy's drive letter (`Pair::kept`).
+    pub fn drive(&self) -> Option<char> {
+        self.portable.as_deref().and_then(crate::portable::drive_of)
+    }
+
+    /// A fresh portable copy has no `VibeSync-data` yet, and the shared guard (and the run
+    /// machinery) makes only the folders from the data folder down: right before a write into it,
+    /// the one above is made. A stick that cannot be written fails in the guard, with its own answer.
+    fn ready(&self) {
+        if let Some(dir) = &self.portable {
+            let _ = crate::portable::make_data_root(dir);
+        }
+    }
+
+    /// What a pair whose folders are chosen now records as its PC (`Pair::machine`): this PC's id
+    /// when portable, nothing when installed.
+    fn saved_on(&self) -> String {
+        if self.portable.is_some() { crate::portable::machine_id().unwrap_or_default() } else { String::new() }
     }
 }
 
@@ -670,19 +706,40 @@ impl Places for Saved<'_> {
     }
 }
 
-/// The app's own folders, as the window has them (`host::paths_unverified`: named without Windows
-/// checking them, so a profile redirected to a share is never contacted to find them; their text
-/// is judged where they are used, `guard::protected_on_pc`, `guard::on_this_pc`), or a dev home's in a dev-hooks
+/// Where the window keeps its files, and the other place it could keep them.
+#[derive(Clone, Debug)]
+pub struct Home {
+    /// The app's folders (`host::paths_unverified`, a portable copy's beside its exe, or a dev
+    /// home's).
+    pub paths: crate::host::Paths,
+    /// A portable copy's exe folder.
+    pub portable: Option<PathBuf>,
+    /// The other place the window's folders could be (installed or portable): never written into.
+    pub also: Vec<PathBuf>,
+}
+
+/// The app's own folders, as the window takes them: the profile's (`host::paths_unverified`: named
+/// without Windows checking them, so a profile redirected to a share is never contacted to find
+/// them; their text is judged where they are used, `guard::protected_on_pc`, `guard::on_this_pc`),
+/// or a portable copy's beside the exe (a `portable` file there, or a removable disk:
+/// `portable::portable_dir`, which writes nothing, so no probe file), or a dev home's in a dev-hooks
 /// build with VIBESYNC_DEV_HOME set, exactly as the window's `main` takes it.
-pub fn folders() -> crate::host::Paths {
+pub fn folders() -> Home {
+    let exe = crate::portable::final_path(&std::env::current_exe().unwrap_or_default());
+    let installed = crate::host::paths_unverified();
+    let portable = crate::portable::portable_dir(&exe);
+    let beside = exe.parent().map(crate::portable::paths);
     #[allow(unused_mut)]
-    let mut p = crate::host::paths_unverified();
+    let mut home = match portable {
+        Some(d) => Home { paths: crate::portable::paths(&d), portable: Some(d), also: vec![installed.config, installed.local_data] },
+        None => Home { paths: installed, portable: None, also: beside.map(|b| vec![b.config, b.local_data]).unwrap_or_default() },
+    };
     // Live checks only: a dev home stands in for the profile's folders. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
-    if let Some(home) = std::env::var_os("VIBESYNC_DEV_HOME").map(PathBuf::from) {
-        p = crate::host::Paths { config: home.join("config"), local_data: home.join("local") };
+    if let Some(h) = std::env::var_os("VIBESYNC_DEV_HOME").map(PathBuf::from) {
+        home = Home { paths: crate::host::Paths { config: h.join("config"), local_data: h.join("local") }, portable: None, also: Vec::new() };
     }
-    p
+    home
 }
 
 // ---------- the command line ----------
@@ -1101,7 +1158,7 @@ pub fn run(args: Vec<OsString>, services: impl FnOnce() -> Services) -> i32 {
 pub fn execute(args: &[OsString], s: &Services) -> (String, i32) {
     let write: &core::Writer = &*s.write;
     // The own folders not on this PC are never opened; an output into one is refused by its text.
-    let (protected, off_pc) = guard::protected_on_pc(&[s.paths.config.clone(), s.paths.local_data.clone()], s.protect_system);
+    let (protected, off_pc) = guard::protected_on_pc(&s.own(), s.protect_system);
     let world = core::World { places: s, probe: &*s.probe, write, protected, elevated: s.elevated, cwd: s.cwd.clone() };
     if let Some(refused) = core::off_pc_refusal(&APP, args, &world, &off_pc) {
         return refused;
@@ -1181,8 +1238,9 @@ enum Listed {
 }
 
 /// pairs.json read only, through the path rule and the capped reader, parsed here as the window
-/// parses it (UTF-8 text, the list of pairs), never tidied: an empty or odd id stays as it is (the
-/// window would mint or mend one, `usable` says so), nothing is set aside.
+/// parses it (UTF-8 text, the list of pairs, a portable copy's `?:\...` sides on its drive now),
+/// never tidied: an empty or odd id stays as it is (the window would mint or mend one, `usable`
+/// says so), nothing is set aside.
 fn read_pairs(s: &Services) -> Listed {
     let path = s.paths.config.join("pairs.json");
     let c = match guard::check_path(&path, &s.cwd, s) {
@@ -1191,7 +1249,7 @@ fn read_pairs(s: &Services) -> Listed {
     };
     match guard::read_capped(&c, PAIRS_CAP) {
         Ok(b) => match std::str::from_utf8(&b).ok().and_then(|t| serde_json::from_str::<Vec<Pair>>(t).ok()) {
-            Some(v) => Listed::Read(v),
+            Some(v) => Listed::Read(v.into_iter().map(|p| p.resolved(s.drive())).collect()),
             None => Listed::Damaged,
         },
         Err(ReadRefusal::Missing) => Listed::Missing,
@@ -1391,6 +1449,7 @@ fn own_failure(path: &Path, w: guard::WalkRefusal) -> Failure {
 /// writer (a temporary file renamed by the held folder's handle). Two companions never interleave:
 /// they take `pairs.lock` in VibeSync's local folder first (busy, `pairs_busy`). The list written.
 fn change_pairs(s: &Services, f: impl FnOnce(&mut Vec<Pair>) -> Result<(), Failure>) -> Result<Vec<Pair>, Failure> {
+    s.ready();
     let local = guard::own_folder(&s.paths.local_data, &[], true).map_err(|w| own_failure(&s.paths.local_data, w))?;
     let _lock = match local.lock("pairs.lock") {
         Ok(l) => l,
@@ -1401,7 +1460,9 @@ fn change_pairs(s: &Services, f: impl FnOnce(&mut Vec<Pair>) -> Result<(), Failu
     let mut list = saved_pairs(s)?;
     f(&mut list)?;
     let config = guard::own_folder(&s.paths.config, &[], true).map_err(|w| own_failure(&s.paths.config, w))?;
-    let body = serde_json::to_vec_pretty(&list).map_err(|e| Failure::new("io", "The list of pairs could not be written, so nothing was saved.").with_detail(e.to_string()))?;
+    // A portable copy keeps a side on its own drive as `?:\...` (`Pair::kept`), as the window does.
+    let kept: Vec<Pair> = list.iter().map(|p| p.kept(s.drive())).collect();
+    let body = serde_json::to_vec_pretty(&kept).map_err(|e| Failure::new("io", "The list of pairs could not be written, so nothing was saved.").with_detail(e.to_string()))?;
     config.write("pairs.json", &body, true).map_err(|e| Failure::new("io", "The list of pairs could not be written, so nothing was saved.").with_detail(at_words(&e)).with_path(&s.paths.config.join("pairs.json")))?;
     Ok(list)
 }
@@ -1421,7 +1482,7 @@ fn typed_side(path: &Path, side: Side, places: &Saved, s: &Services) -> Result<S
 /// The folders a pair may not use, as the window's dialog holds them: this PC's known folders and
 /// VibeSync's own data folders.
 fn off_for(s: &Services) -> pair::Off {
-    pair::Off::for_this_pc(vec![s.paths.config.clone(), s.paths.local_data.clone()])
+    pair::Off::for_this_pc(s.own())
 }
 
 /// The window's own check of a pair before it is saved (`pair::check`, with the folders as found on
@@ -1513,6 +1574,7 @@ fn add_pair_cmd(q: &PairLine, s: &Services) -> Result<J, Failure> {
         created: (s.now_ms)().div_euclid(1000),
         forgotten: 0,
         forgotten_gen: 0,
+        machine: s.saved_on(),
     };
     // The folders as found on disk, as the dialog looks before Save (their paths checked and walked
     // above: nothing on the way is a link).
@@ -1591,6 +1653,8 @@ fn edit_pair_cmd(q: &PairLine, s: &Services) -> Result<J, Failure> {
         // Forgotten on purpose, in the pair's own record: a marker left in the folder
         // that stayed is no memory of a sync from now on, as in the window.
         p.forgotten = (s.now_ms)() / 1000;
+        // Folders chosen on this PC: the pair is this PC's now.
+        p.machine = s.saved_on();
     }
     let q2 = p.clone();
     change_pairs(s, |list| {
@@ -2388,7 +2452,7 @@ fn before(p: &Pair, mode: Mode, left: &SideAt, right: &SideAt, s: &Services, rec
         }
         _ => None,
     };
-    let of_these = st.as_ref().is_some_and(|x| x.is_of(&p.id, &p.left, &p.right));
+    let of_these = st.as_ref().is_some_and(|x| x.is_of(&p.id, &p.left, &p.right, s.drive()));
     // Only a state of these two folders is one a marker can match.
     let state_generation = st.as_ref().filter(|_| of_these).map(|x| x.generation);
     let mut markers = ["unknown"; 2];
@@ -3251,6 +3315,9 @@ fn bind(plan: &Plan) -> Option<(String, Vec<String>)> {
 /// VibeSync's own plans folder, held as itself (`own_folder` on the data folder ITSELF, `plans` as
 /// its part: no link from the data folder down). None: there is none yet (and `make` is false).
 fn plans_folder(s: &Services, make: bool) -> Result<Option<guard::OwnFolder>, Failure> {
+    if make {
+        s.ready();
+    }
     match guard::own_folder(&s.paths.local_data, &["plans"], make) {
         Ok(f) => Ok(Some(f)),
         Err(guard::WalkRefusal::Missing { .. }) if !make => Ok(None),
@@ -3795,6 +3862,7 @@ fn walk_side(p: &Pair, side: Side, places: &Saved, s: &Services) -> Result<guard
 /// (as the window's sync makes it), no link of any kind in it.
 fn hold_data(id: &str, s: &Services) -> Result<guard::OwnFolder, Failure> {
     let path = pair::pair_dir(&s.paths.local_data, id);
+    s.ready();
     let f = match guard::own_folder(&s.paths.local_data, &["pairs", id], true) {
         Ok(f) => f,
         Err(guard::WalkRefusal::Link) => return Err(Failure::refused("The pair's own data folder leads elsewhere through a link, so nothing was synced.", "data_link").with_path(&path)),
@@ -4110,7 +4178,7 @@ fn engine_sync(p: &Pair, m: &Built, holds: &[SideHold; 2], anyway: Option<HoldBo
     }
     let data = pair::pair_dir(&s.paths.local_data, &p.id);
     let now = (s.now_ms)().div_euclid(1000);
-    let req = run::Request { pair: p, plan: &m.plan, data: &data, generation: m.b.generation, zone: &*s.zone, now, anyway: anyway.map(|b| plan::Hold { left: b.left, right: b.right }) };
+    let req = run::Request { pair: p, plan: &m.plan, data: &data, generation: m.b.generation, zone: &*s.zone, now, anyway: anyway.map(|b| plan::Hold { left: b.left, right: b.right }), drive: s.drive() };
     let finished = AtomicBool::new(false);
     let why: Mutex<Option<&'static str>> = Mutex::new(None);
     let rep = std::thread::scope(|sc| {
@@ -4646,7 +4714,7 @@ fn run_file_place(p: &Path, s: &Services) -> Result<Checked, Failure> {
             };
         }
     }
-    let (protected, _) = guard::protected_on_pc(&[s.paths.config.clone(), s.paths.local_data.clone()], s.protect_system);
+    let (protected, _) = guard::protected_on_pc(&s.own(), s.protect_system);
     guard::check_output(&c, &[".json"], true, &protected, &*s.probe).map_err(refused)?;
     Ok(c)
 }
@@ -4873,6 +4941,7 @@ fn start_plan(q: &PlanLine, call: &Call, s: &Services) -> Result<J, Failure> {
     let line = core::command_line(call.parsed(), &call.world.cwd);
     let args = |_: &str, _: &Path| line.clone();
     let place = out.map(|o| (o.path.as_path(), call.overwrite));
+    s.ready();
     let st = cli_runs::start(&cfg, &host, cli_runs::Detach { place, stamp: stamp(s), first: &first, args: &args })?;
     let file = shown_out.unwrap_or_else(|| st.file.clone());
     let (file_text, lossy) = core::lossy_os(file.as_os_str());
@@ -4898,6 +4967,7 @@ fn start_apply(q: &ApplyLine, call: &Call, s: &Services) -> Result<J, Failure> {
     let line = core::command_line(call.parsed(), &call.world.cwd);
     let args = |_: &str, _: &Path| line.clone();
     let place = out.map(|o| (o.path.as_path(), call.overwrite));
+    s.ready();
     let st = cli_runs::start(&cfg, &host, cli_runs::Detach { place, stamp: stamp(s), first: &first, args: &args })?;
     let file = shown_out.unwrap_or_else(|| st.file.clone());
     let (file_text, lossy) = core::lossy_os(file.as_os_str());
