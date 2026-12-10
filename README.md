@@ -145,7 +145,7 @@ them), trimmed where it says `...`:
 > VibeSync-cli.exe plan Work
 {
   "app": "vibesync",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "contract": 2,
   "elevated": false,
   "command": "plan",
@@ -253,7 +253,7 @@ so it keeps running after the terminal closes. `stop <run>` ends it. With
 `--out <file> --overwrite`, the old file is gone once the run starts.
 
 The command line's shared plumbing (`cli_guard`, `cli_core` and `cli_runs`) is the
-`vibeware-cli` library, the same for every VibeWare app. Not every app uses every part of it.
+[`vibeware-cli`](https://github.com/tedkj/vibeware-cli) library, the same for every VibeWare app. Not every app uses every part of it.
 
 ## Download
 
@@ -265,7 +265,7 @@ Windows SmartScreen may still warn before it runs. Compare the installer's SHA-2
 `SHA256SUMS.txt` on the release page:
 
 ```powershell
-Get-FileHash .\VibeSync_0.2.3_x64-setup.exe
+Get-FileHash .\VibeSync_0.2.4_x64-setup.exe
 ```
 
 Builds are not reproducible yet. The hash and the signature show that your download is the
