@@ -35,7 +35,9 @@ side's time looks the same, and only Compare by "Content" catches it.
   folder.
 - Run from a USB stick (or with a file named `portable` next to the exe) it keeps them in
   `VibeSync-data` beside the exe instead, and writes nothing to the PC's profile or registry
-  besides the files you sync. Windows itself still records that a program ran (Prefetch,
+  besides the files you sync. The PC's own disk (the one Windows or your user profile is on) never
+  counts as a stick, whatever kind of disk it is: a copy there is portable only with the `portable`
+  file. Windows itself still records that a program ran (Prefetch,
   recent-programs lists) and the folders you pick. A folder on the stick's own drive is saved
   without its letter, so a pair still works when the stick gets another letter; folders on other
   drives are saved as typed. A one-way pair (Mirror or Update) made on another PC says so before
