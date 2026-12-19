@@ -26,9 +26,9 @@ pub enum Mode {
     Installed,
     /// Portable, settings beside the exe.
     Portable { dir: PathBuf },
-    /// Portable, but the exe's folder cannot be written: what is saved is read, changes stay in
-    /// memory.
-    ReadOnly { dir: PathBuf },
+    /// Portable, but the exe's folder cannot be written, or a link is at one of the data folder's
+    /// names (`link`: the first one, `data_link`): what is saved is read, changes stay in memory.
+    ReadOnly { dir: PathBuf, link: Option<PathBuf> },
 }
 
 impl Mode {
@@ -40,7 +40,7 @@ impl Mode {
     pub fn dir(&self) -> Option<&Path> {
         match self {
             Mode::Installed => None,
-            Mode::Portable { dir } | Mode::ReadOnly { dir } => Some(dir),
+            Mode::Portable { dir } | Mode::ReadOnly { dir, .. } => Some(dir),
         }
     }
 
@@ -217,10 +217,14 @@ pub fn portable_dir(exe: &Path) -> Option<PathBuf> {
 
 /// The mode for an exe at `exe` (its final path). The window's alone: it writes a probe file.
 /// A link at `VibeSync-data`, or at `config` or `local` right under it, makes the copy read-only:
-/// nothing is written through it.
+/// nothing is written through it, and the mode names it, so the window can say why.
 pub fn detect(exe: &Path) -> Mode {
     let Some(dir) = portable_dir(exe) else { return Mode::Installed };
-    if writable(&dir) && !data_root_is_link(&dir) { Mode::Portable { dir } } else { Mode::ReadOnly { dir } }
+    let writes = writable(&dir);
+    match data_link(&dir) {
+        None if writes => Mode::Portable { dir },
+        link => Mode::ReadOnly { dir, link },
+    }
 }
 
 /// The app's folders of a portable copy.

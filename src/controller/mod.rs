@@ -302,7 +302,10 @@ impl App {
         let data = app.env.place.dir().map(|d| crate::format::shown(&d.join(crate::portable::DATA).to_string_lossy())).unwrap_or_default();
         ui.set_portable_tip(SharedString::from(match &app.env.place {
             crate::portable::Mode::Portable { .. } => format!("Settings and pairs are kept in {data}. {PORTABLE_TRACE}"),
-            crate::portable::Mode::ReadOnly { .. } => format!("{data} cannot be written: settings and pairs are kept until VibeSync closes, and pairs can't be synced from here. {PORTABLE_TRACE}"),
+            // A link at one of the data folder's names is said as the reason: the folder itself may
+            // be writable.
+            crate::portable::Mode::ReadOnly { link: Some(link), .. } => format!("{} is a link, so VibeSync cannot use it: settings and pairs are kept until VibeSync closes, and pairs can't be synced from here. {PORTABLE_TRACE}", crate::format::shown(&link.to_string_lossy())),
+            crate::portable::Mode::ReadOnly { link: None, .. } => format!("{data} cannot be written: settings and pairs are kept until VibeSync closes, and pairs can't be synced from here. {PORTABLE_TRACE}"),
             crate::portable::Mode::Installed => String::new(),
         }));
         app
