@@ -1666,12 +1666,9 @@ fn edit_pair_cmd(q: &PairLine, s: &Services) -> Result<J, Failure> {
         None
     };
     judge_pair(&p, &pairs, probe.as_ref(), s)?;
-    // The state is of the old folders (it says so itself, too): it goes first, as the window's
-    // dialog takes it away before it saves; a refused forget saves nothing.
     if moved {
-        // The generation of the state forgotten now: a marker of it is the old sync's.
+        // The generation of the state forgotten below: a marker of it is the old sync's.
         p.forgotten_gen = state_gen(&pair::pair_dir(&s.paths.local_data, &p.id), s).unwrap_or(0);
-        forget_sync(&p.id, s)?;
         // Forgotten on purpose, in the pair's own record: a marker left in the folder
         // that stayed is no memory of a sync from now on, as in the window.
         p.forgotten = (s.now_ms)() / 1000;
@@ -1681,10 +1678,15 @@ fn edit_pair_cmd(q: &PairLine, s: &Services) -> Result<J, Failure> {
     let q2 = p.clone();
     change_pairs(s, |list| {
         judge_pair(&q2, list, probe.as_ref(), s)?;
-        match list.iter_mut().find(|x| x.id == q2.id) {
-            Some(slot) => *slot = q2,
-            None => return Err(Failure::new("not_found", "There is no saved pair of that name or id.").with_state("no_such_pair")),
+        let Some(slot) = list.iter_mut().find(|x| x.id == q2.id) else { return Err(Failure::new("not_found", "There is no saved pair of that name or id.").with_state("no_such_pair")) };
+        // The state is of the old folders (it says so itself, too): it goes before the save, as
+        // the window's dialog takes it away before it saves, so a refused forget saves nothing;
+        // and only here, with the pairs locked and every refusal of the save behind, so a save
+        // refused for another reason leaves the pair's last sync remembered.
+        if moved {
+            forget_sync(&q2.id, s)?;
         }
+        *slot = q2;
         Ok(())
     })?;
     let what: Vec<&str> = changed.iter().filter_map(J::as_str).collect();
