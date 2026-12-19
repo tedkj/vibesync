@@ -38,11 +38,9 @@ side's time looks the same, and only Compare by "Content" catches it.
   besides the files you sync. The PC's own disk (the one Windows or your user profile is on) never
   counts as a stick, whatever kind of disk it is: a copy there is portable only with the `portable`
   file. Windows itself still records that a program ran (Prefetch,
-  recent-programs lists) and the folders you pick. A folder on the stick's own drive is saved
-  without its letter, so a pair still works when the stick gets another letter; folders on other
-  drives are saved as typed. A portable copy on a fixed disk saves every folder as typed, drive
-  letter and all, so moving the copy to another drive does not point a pair at other folders. A
-  one-way pair (Mirror or Update) made on another PC says so before
+  recent-programs lists) and the folders you pick. Folders on the copy's own drive travel with the
+  copy, whatever letter the drive gets: they are saved without the letter, on a stick or any other
+  drive the copy runs from; folders on other drives are saved as typed. A one-way pair (Mirror or Update) made on another PC says so before
   you sync it, since a folder such as `C:\Users\...` is another folder on this PC; once synced here,
   it is this PC's. VibeSync's own data folder can't be a side, so neither can the stick's root or
   the folder that holds the exe. On a stick that can't be written, the saved settings and pairs are

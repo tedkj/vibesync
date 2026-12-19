@@ -63,10 +63,6 @@ pub struct Env {
     pub release: Release,
     /// Installed, or a portable copy (and whether its folder can be written).
     pub place: crate::portable::Mode,
-    /// A portable copy on a removable disk (`portable::on_removable`): only such a copy keeps a
-    /// folder on its own drive without the letter. False for a copy a `portable` file made
-    /// portable on a fixed disk.
-    pub stick: bool,
     /// The other place the app's folders could be (installed or portable): never a side either.
     pub also: Vec<PathBuf>,
 }
@@ -253,7 +249,7 @@ impl App {
         let file = env.config.join("pairs.json");
         let store = Arc::new(match &env.place {
             crate::portable::Mode::Installed => Pairs::new(file),
-            m => Pairs::portable(file, m.dir().and_then(crate::portable::drive_of), env.stick, m.read_only()),
+            m => Pairs::portable(file, m.dir().and_then(crate::portable::drive_of), m.read_only()),
         });
         let view = Rc::new(RefCell::new(table::TableView::new(env.zone.clone())));
         let model = Rc::new(SyncModel::new(view.clone()));
@@ -313,13 +309,11 @@ impl App {
     }
 
     /// What the pair checks need from where this copy keeps its files: its own folders in both
-    /// places (no side may be among them), a portable copy's drive (and whether folders on it are
-    /// kept without the letter) and this PC's id.
+    /// places (no side may be among them), a portable copy's drive and this PC's id.
     pub(crate) fn place(&self) -> pair::Place {
         let mut own = vec![self.env.config.clone(), self.env.local.clone()];
         own.extend(self.env.also.iter().cloned());
-        let keep = self.env.place.dir().and_then(|d| crate::portable::keep_drive(d, self.env.stick));
-        pair::Place { own, drive: self.env.place.dir().and_then(crate::portable::drive_of), keep, machine: crate::portable::machine_id(), read_only: self.env.place.read_only() }
+        pair::Place { own, drive: self.env.place.dir().and_then(crate::portable::drive_of), machine: crate::portable::machine_id(), read_only: self.env.place.read_only() }
     }
 
     /// What a pair whose folders are chosen now records as its PC (`Pair::machine`): this PC's id
@@ -896,7 +890,7 @@ impl App {
         *self.work.borrow_mut() = Work::Syncing { seq, ctl: ctl.clone() };
         let data = self.data_dir(&p.id);
         let (zone, now, send) = (self.env.zone.clone(), self.now(), self.sender());
-        let drive = self.place().keep;
+        let drive = self.place().drive;
         std::thread::spawn(move || {
             let req = run::Request { pair: &p, plan: &plan, data: &data, generation, zone: &*zone, now, anyway, drive };
             let report = run::sync(&req, &ctl, &out);

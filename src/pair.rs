@@ -69,9 +69,8 @@ impl Pair {
         }
     }
 
-    /// The pair as pairs.json keeps it: a side on the own drive of a portable copy on a stick
-    /// (`drive`: `portable::keep_drive`) as `?:\...`, so it follows the stick to another letter;
-    /// every other side as typed.
+    /// The pair as pairs.json keeps it: a side on a portable copy's own drive (`drive`) as
+    /// `?:\...`, so it follows the stick to another letter; every other side as typed.
     pub fn kept(&self, drive: Option<char>) -> Pair {
         let mut p = self.clone();
         p.left = PathBuf::from(kept_folder(&p.left, drive));
@@ -113,11 +112,8 @@ pub struct Place {
     /// VibeSync's own data folders, in both places a copy can keep them (installed and portable):
     /// no side may be one, hold one or be inside one.
     pub own: Vec<PathBuf>,
-    /// A portable copy's drive letter: a side kept as `?:\...` is on it now (`Pair::resolved`).
+    /// A portable copy's drive letter: a side on it is kept as `?:\...` (`Pair::kept`).
     pub drive: Option<char>,
-    /// The drive a side is kept relative to, as `?:\...` (`Pair::kept`): a portable copy's own
-    /// when it sits on a removable disk, none on a fixed one (`portable::keep_drive`).
-    pub keep: Option<char>,
     /// This PC's id (`portable::machine_id`): a one-way pair saved on another PC is said to be
     /// from there (`Pair::from_another_pc`).
     pub machine: Option<String>,
@@ -753,11 +749,8 @@ pub struct Pairs {
     /// Stopped (`stop`, at exit when `finish` gave up): nothing more is written but a write
     /// already inside `write_atomic` (whole or not at all).
     stopped: AtomicBool,
-    /// A portable copy's drive: sides kept as `?:\...` are found on it on read.
+    /// A portable copy's drive: sides on it are kept as `?:\...` and found again on read.
     drive: Option<char>,
-    /// The drive sides are kept relative to on a save: the copy's own when it sits on a removable
-    /// disk, none on a fixed one (`portable::keep_drive`).
-    keep: Option<char>,
     /// A portable copy in a folder it cannot write to: the list is read, the window's changes go
     /// onto it in memory, and nothing is written.
     memory_only: bool,
@@ -770,14 +763,13 @@ fn locked<X>(m: &Mutex<X>) -> MutexGuard<'_, X> {
 
 impl Pairs {
     pub fn new(path: PathBuf) -> Pairs {
-        Pairs { path, unreadable: Default::default(), changes: Default::default(), own: Default::default(), write: Default::default(), stopped: Default::default(), drive: None, keep: None, memory_only: false }
+        Pairs { path, unreadable: Default::default(), changes: Default::default(), own: Default::default(), write: Default::default(), stopped: Default::default(), drive: None, memory_only: false }
     }
 
-    /// The store of a portable copy on `drive` (`Pair::resolved`), which keeps its own drive's
-    /// sides without the letter only when it sits on a removable disk (`stick`, `Pair::kept`);
-    /// with `memory_only`, one that never writes (its folder cannot be written).
-    pub fn portable(path: PathBuf, drive: Option<char>, stick: bool, memory_only: bool) -> Pairs {
-        Pairs { drive, keep: if stick { drive } else { None }, memory_only, ..Pairs::new(path) }
+    /// The store of a portable copy on `drive` (`Pair::kept`); with `memory_only`, one that never
+    /// writes (its folder cannot be written).
+    pub fn portable(path: PathBuf, drive: Option<char>, memory_only: bool) -> Pairs {
+        Pairs { drive, memory_only, ..Pairs::new(path) }
     }
 
     pub fn is_memory_only(&self) -> bool {
@@ -973,7 +965,7 @@ impl Pairs {
         if self.memory_only {
             return Ok(());
         }
-        let kept: Vec<Pair> = pairs.iter().map(|p| p.kept(self.keep)).collect();
+        let kept: Vec<Pair> = pairs.iter().map(|p| p.kept(self.drive)).collect();
         crate::prefs::write_atomic(&self.path, &serde_json::to_vec_pretty(&kept).unwrap())
     }
 }

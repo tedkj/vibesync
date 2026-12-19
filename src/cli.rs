@@ -557,11 +557,9 @@ pub struct Services {
     /// The app's own folders (`folders`): pairs.json in `config`, each pair's own folder in
     /// `local_data\pairs`, the plans and runs below `local_data`.
     pub paths: crate::host::Paths,
-    /// A portable copy's exe folder: its `VibeSync-data` is made right before the first write.
+    /// A portable copy's exe folder: its `VibeSync-data` is made right before the first write, and
+    /// a side on its drive is kept as `?:\...`.
     pub portable: Option<PathBuf>,
-    /// A portable copy on a removable disk (`portable::on_removable`): only such a copy keeps a
-    /// side on its own drive as `?:\...`.
-    pub stick: bool,
     /// The other place the window's folders could be (installed or portable): never written into,
     /// never a side.
     pub also: Vec<PathBuf>,
@@ -619,7 +617,6 @@ impl Services {
             now_ms: Box::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)),
             paths: home.paths,
             portable: home.portable,
-            stick: home.stick,
             also: home.also,
             write: Box::new(guard::write_output),
             probe: Box::new(guard::probe),
@@ -646,15 +643,9 @@ impl Services {
         own
     }
 
-    /// A portable copy's drive letter: a side kept as `?:\...` is on it now (`Pair::resolved`).
+    /// A portable copy's drive letter (`Pair::kept`).
     pub fn drive(&self) -> Option<char> {
         self.portable.as_deref().and_then(crate::portable::drive_of)
-    }
-
-    /// The drive a side is kept relative to, as `?:\...` (`Pair::kept`, `State::new`): this
-    /// copy's own when it is portable on a removable disk, none on a fixed one.
-    pub fn keep_drive(&self) -> Option<char> {
-        self.portable.as_deref().and_then(|d| crate::portable::keep_drive(d, self.stick))
     }
 
     /// A fresh portable copy has no `VibeSync-data` yet, and the shared guard (and the run
@@ -734,8 +725,6 @@ pub struct Home {
     pub paths: crate::host::Paths,
     /// A portable copy's exe folder.
     pub portable: Option<PathBuf>,
-    /// A portable copy on a removable disk (`Services::stick`).
-    pub stick: bool,
     /// The other place the window's folders could be (installed or portable): never written into.
     pub also: Vec<PathBuf>,
 }
@@ -753,13 +742,13 @@ pub fn folders() -> Home {
     let beside = exe.parent().map(crate::portable::paths);
     #[allow(unused_mut)]
     let mut home = match portable {
-        Some(d) => Home { paths: crate::portable::paths(&d), portable: Some(d), stick: crate::portable::on_removable(&exe), also: vec![installed.config, installed.local_data] },
-        None => Home { paths: installed, portable: None, stick: false, also: beside.map(|b| vec![b.config, b.local_data]).unwrap_or_default() },
+        Some(d) => Home { paths: crate::portable::paths(&d), portable: Some(d), also: vec![installed.config, installed.local_data] },
+        None => Home { paths: installed, portable: None, also: beside.map(|b| vec![b.config, b.local_data]).unwrap_or_default() },
     };
     // Live checks only: a dev home stands in for the profile's folders. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
     if let Some(h) = std::env::var_os("VIBESYNC_DEV_HOME").map(PathBuf::from) {
-        home = Home { paths: crate::host::Paths { config: h.join("config"), local_data: h.join("local") }, portable: None, stick: false, also: Vec::new() };
+        home = Home { paths: crate::host::Paths { config: h.join("config"), local_data: h.join("local") }, portable: None, also: Vec::new() };
     }
     home
 }
@@ -1493,9 +1482,8 @@ fn change_pairs(s: &Services, f: impl FnOnce(&mut Vec<Pair>) -> Result<(), Failu
     let mut list = saved_pairs(s)?;
     f(&mut list)?;
     let config = guard::own_folder(&s.paths.config, &[], true).map_err(|w| own_failure(&s.paths.config, w))?;
-    // A portable copy on a stick keeps a side on its own drive as `?:\...` (`Pair::kept`), as the
-    // window does.
-    let kept: Vec<Pair> = list.iter().map(|p| p.kept(s.keep_drive())).collect();
+    // A portable copy keeps a side on its own drive as `?:\...` (`Pair::kept`), as the window does.
+    let kept: Vec<Pair> = list.iter().map(|p| p.kept(s.drive())).collect();
     let body = serde_json::to_vec_pretty(&kept).map_err(|e| Failure::new("io", "The list of pairs could not be written, so nothing was saved.").with_detail(e.to_string()))?;
     config.write("pairs.json", &body, true).map_err(|e| Failure::new("io", "The list of pairs could not be written, so nothing was saved.").with_detail(at_words(&e)).with_path(&s.paths.config.join("pairs.json")))?;
     Ok(list)
@@ -4256,7 +4244,7 @@ fn engine_sync(p: &Pair, m: &Built, holds: &[SideHold; 2], anyway: Option<HoldBo
     }
     let data = pair::pair_dir(&s.paths.local_data, &p.id);
     let now = (s.now_ms)().div_euclid(1000);
-    let req = run::Request { pair: p, plan: &m.plan, data: &data, generation: m.b.generation, zone: &*s.zone, now, anyway: anyway.map(|b| plan::Hold { left: b.left, right: b.right }), drive: s.keep_drive() };
+    let req = run::Request { pair: p, plan: &m.plan, data: &data, generation: m.b.generation, zone: &*s.zone, now, anyway: anyway.map(|b| plan::Hold { left: b.left, right: b.right }), drive: s.drive() };
     let finished = AtomicBool::new(false);
     let why: Mutex<Option<&'static str>> = Mutex::new(None);
     let rep = std::thread::scope(|sc| {

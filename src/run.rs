@@ -367,8 +367,7 @@ pub struct Request<'a> {
     /// command line's --sync-anyway); None: nothing. A plan the safety stop holds at more than
     /// that is refused before anything is written, whoever calls the engine.
     pub anyway: Option<Hold>,
-    /// The drive the state keeps a side relative to, as `?:\...` (`State::new`): a portable
-    /// copy's own when it sits on a removable disk, none otherwise (`portable::keep_drive`).
+    /// A portable copy's drive: the state keeps a side on it as `?:\...` (`State::new`).
     pub drive: Option<char>,
 }
 
