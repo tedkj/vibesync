@@ -1691,16 +1691,20 @@ fn edit_pair_cmd(q: &PairLine, s: &Services) -> Result<J, Failure> {
     change_pairs(s, |list| {
         judge_pair(&q2, list, probe.as_ref(), s)?;
         let Some(slot) = list.iter_mut().find(|x| x.id == q2.id) else { return Err(Failure::new("not_found", "There is no saved pair of that name or id.").with_state("no_such_pair")) };
-        // The state is of the old folders (it says so itself, too): it goes before the save, as
-        // the window's dialog takes it away before it saves, so a refused forget saves nothing;
-        // and only here, with the pairs locked and every refusal of the save behind, so a save
-        // refused for another reason leaves the pair's last sync remembered.
-        if moved {
-            forget_sync(&q2.id, s)?;
-        }
         *slot = q2;
         Ok(())
     })?;
+    // The state is of the old folders (it says so itself, too): it goes only once the list with
+    // the new folders is in the file, so a save refused for any reason (pairs.json in use, a
+    // folder that cannot be opened) leaves the pair's last sync remembered. A forget refused after
+    // the save is said: the pair is saved, and the old state is of other folders, so it is not
+    // used.
+    if moved {
+        forget_sync(&p.id, s).map_err(|mut f| {
+            f.message = format!("Saved {name}, but its last-sync state could not be taken away; it is of the old folders, so its next compare does not use it.");
+            f
+        })?;
+    }
     let what: Vec<&str> = changed.iter().filter_map(J::as_str).collect();
     Ok(J::result(
         format!("Saved {name}: {} changed.{}", what.join(", "), match (moved, p.mode) {

@@ -696,6 +696,10 @@ pub enum Change {
     /// The pair with this id goes; once that is saved its own folder (`data`: its last-sync
     /// state, last result and lock) goes too.
     Remove { id: String, data: PathBuf },
+    /// A pair whose folders changed: once the change before it is saved, its last sync (the
+    /// state and last result in `data`) goes, while the state there is still the one forgotten
+    /// (`generation`): a sync of the new folders since then keeps its own. The list stays as it is.
+    Forget { data: PathBuf, generation: u64 },
 }
 
 impl Change {
@@ -706,6 +710,7 @@ impl Change {
                 None => list.push(p.clone()),
             },
             Change::Remove { id, .. } => list.retain(|p| &p.id != id),
+            Change::Forget { .. } => {}
         }
     }
 }
@@ -862,7 +867,7 @@ impl Pairs {
     /// missing or damaged file (kept aside first) is replaced by the list as last loaded or saved,
     /// with the changes. `report` hears what came of it while the write lock is still held, so
     /// reports arrive in the order the saves were made. Its own pairs' folders of the pairs a
-    /// save removed go after that save.
+    /// save removed go after that save, and so does the last sync a `Forget` names.
     pub fn flush(&self, report: impl FnOnce(Flushed)) {
         let _w = locked(&self.write);
         report(self.flush_locked());
@@ -910,10 +915,21 @@ impl Pairs {
         locked(&self.changes).drain(..todo.len());
         *locked(&self.own) = list.clone();
         for c in &todo {
-            if let Change::Remove { data, .. } = c
-                && !self.stopped()
-            {
-                let _ = std::fs::remove_dir_all(data);
+            if self.stopped() {
+                continue;
+            }
+            match c {
+                Change::Remove { data, .. } => {
+                    let _ = std::fs::remove_dir_all(data);
+                }
+                Change::Forget { data, generation } => {
+                    let state = crate::state::path(data);
+                    if !matches!(crate::state::gen_on_disk(&state), Ok(g) if g != *generation) {
+                        let _ = std::fs::remove_file(&state);
+                        let _ = std::fs::remove_file(data.join("last.json"));
+                    }
+                }
+                Change::Put(_) => {}
             }
         }
         Flushed::Saved { list, done: todo.len(), warn }

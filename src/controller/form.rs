@@ -391,24 +391,24 @@ impl App {
                 let moved = fold(&old.left.to_string_lossy()) != fold(&p.left.to_string_lossy()) || fold(&old.right.to_string_lossy()) != fold(&p.right.to_string_lossy());
                 if moved {
                     self.stop_compare();
-                    // The state is of the old folders (it says so itself, too): it goes.
-                    let dir = self.data_dir(id);
                     // The generation of the state forgotten now: a marker of it is the old sync's.
-                    p.forgotten_gen = crate::state::gen_on_disk(&crate::state::path(&dir)).unwrap_or(0);
-                    // A read-only portable copy keeps its pairs in memory and removes nothing on
-                    // disk (its data folder may lead elsewhere through a link).
-                    if !self.env.place.read_only() {
-                        let _ = std::fs::remove_file(crate::state::path(&dir));
-                        let _ = std::fs::remove_file(dir.join("last.json"));
-                    }
+                    p.forgotten_gen = crate::state::gen_on_disk(&crate::state::path(&self.data_dir(id))).unwrap_or(0);
                     // Forgotten on purpose, in the pair's own record: a marker left in the folder
                     // that stayed is no memory of a sync from now on.
                     p.forgotten = self.now();
-                    self.lasts.borrow_mut().remove(id);
-                    self.last_unread.borrow_mut().remove(id);
                 }
                 let replans = moved || old.mode != p.mode || old.compare != p.compare || old.exclusions != p.exclusions;
                 let n = self.change_pairs(pair::Change::Put(p.clone()));
+                if moved {
+                    // The state is of the old folders (it says so itself, too): it goes once the
+                    // pair with the new folders is in the file, never before, so a save refused
+                    // (pairs.json in use) leaves the pair's last sync remembered. A read-only
+                    // portable copy's store keeps its pairs in memory and removes nothing on disk
+                    // (its data folder may lead elsewhere through a link).
+                    self.change_pairs(pair::Change::Forget { data: self.data_dir(id), generation: p.forgotten_gen });
+                    self.lasts.borrow_mut().remove(id);
+                    self.last_unread.borrow_mut().remove(id);
+                }
                 if replans {
                     self.view.borrow_mut().clear();
                     *self.error.borrow_mut() = None;
