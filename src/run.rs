@@ -265,10 +265,11 @@ pub fn compare(p: &Pair, data: &Path, place: &pair::Place, ctl: &Control) -> Res
 /// Whether the pair is known to have synced before, by any of its memories: its last-sync state
 /// (`state_says`), its last result (`last.json`), or this pair's marker on either side
 /// (the state or the pair's own folder may be gone, a marker zeroed by a killed
-/// sync). A new pair has none of them. `keep_aside`: whether a damaged last result is kept aside
-/// (never by a copy that writes nothing).
+/// sync). A new pair has none of them; a last result from before the pair's folders changed is no
+/// memory (`Last::is_of`). `keep_aside`: whether a damaged last result is kept aside (never by a
+/// copy that writes nothing).
 pub fn synced_before(p: &Pair, data: &Path, state_says: bool, keep_aside: bool) -> bool {
-    state_says || matches!(pair::read_last_with(data, keep_aside), Ok(Some(_))) || [Side::Left, Side::Right].iter().any(|&s| pair::marker_bytes(p.root(s), &p.id).is_some_and(|b| marker_remembers(p, s, &b)))
+    state_says || matches!(pair::read_last_with(data, keep_aside), Ok(Some(l)) if l.is_of(p)) || [Side::Left, Side::Right].iter().any(|&s| pair::marker_bytes(p.root(s), &p.id).is_some_and(|b| marker_remembers(p, s, &b)))
 }
 
 /// Whether this marker's bytes remember a sync of pair `p` on `side`: this pair's and

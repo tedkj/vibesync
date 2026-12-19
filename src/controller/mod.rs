@@ -705,12 +705,13 @@ impl App {
         self.prefs.change(f);
     }
 
-    /// A pair's last.json into the list's memory: none, a result, or unknown.
+    /// A pair's last.json into the list's memory: none, a result, or unknown. A result from before
+    /// the pair's folders changed is none (`Last::is_of`): its file waits for the change's save.
     pub(crate) fn load_last(&self, id: &str) {
         match pair::read_last_with(&self.data_dir(id), !self.env.place.read_only()) {
             Ok(l) => {
                 self.last_unread.borrow_mut().remove(id);
-                if let Some(l) = l {
+                if let Some(l) = l.filter(|l| self.pair(id).is_none_or(|p| l.is_of(&p))) {
                     self.lasts.borrow_mut().insert(id.to_string(), l);
                 }
             }

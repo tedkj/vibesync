@@ -1411,7 +1411,11 @@ fn pairs_cmd(s: &Services, call: &Call) -> Outcome<J> {
         let bad = unusable(p);
         let (last, last_state, busy_now) = if bad.is_none() {
             let dir = pair::pair_dir(&s.paths.local_data, &p.id);
-            let (l, st) = read_last(&dir, s);
+            // A last result from before the pair's folders changed is none (`Last::is_of`).
+            let (l, st) = match read_last(&dir, s) {
+                (Some(l), _) if !l.is_of(p) => (None, "none"),
+                r => r,
+            };
             (l, st, busy(&dir, s))
         } else {
             (None, "none", false)
@@ -2544,7 +2548,7 @@ fn before(p: &Pair, mode: Mode, left: &SideAt, right: &SideAt, s: &Services, rec
             state = Some(st);
         }
     }
-    let remembered = synced_before || marker_memory || read_last(&data, s).0.is_some();
+    let remembered = synced_before || marker_memory || read_last(&data, s).0.is_some_and(|l| l.is_of(p));
     Ok(Before { state, notes, markers, synced_before, generation, marker_gens, remembered })
 }
 

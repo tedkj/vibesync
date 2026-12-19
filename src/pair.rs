@@ -580,6 +580,16 @@ pub struct Last {
     pub line: String,
 }
 
+impl Last {
+    /// Whether this result is a memory of the pair as it is now: from a sync that started in or
+    /// after the second the pair's sync was last forgotten on purpose (`Pair::forgotten`: its
+    /// folders changed). An older one is of the old folders, still on disk only because taking it
+    /// away waits for the change's save (`Change::Forget`) or failed, and counts as gone.
+    pub fn is_of(&self, p: &Pair) -> bool {
+        p.forgotten == 0 || self.when >= p.forgotten
+    }
+}
+
 pub fn load_last(dir: &Path) -> Option<Last> {
     read_last(dir).ok().flatten()
 }
