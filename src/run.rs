@@ -1077,7 +1077,10 @@ impl Exec<'_> {
             };
             if let Err(e) = tmp.fill(&dst, &src, &ctl.cancel, &progress, attempt > 0) {
                 tmp.discard(&dst);
-                return Err((e, ""));
+                // "Disk full" for a file past FAT32's limit on a drive with room for it is the
+                // file's own failure, not a reason to stop the sync.
+                let free = if is_disk_full(&e) { copy::free_space(&long(self.root(to))) } else { None };
+                return Err((copy::full_or_too_big(e, before.0, free), ""));
             }
             let after = copy::stat(&src).unwrap_or((u64::MAX, 0));
             if after == before {

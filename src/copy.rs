@@ -16,6 +16,7 @@ pub const ERROR_SHARING_VIOLATION: i32 = 32;
 pub const ERROR_LOCK_VIOLATION: i32 = 33;
 pub const ERROR_HANDLE_DISK_FULL: i32 = 39;
 pub const ERROR_DISK_FULL: i32 = 112;
+pub const ERROR_FILE_TOO_LARGE: i32 = 223;
 pub const ERROR_REQUEST_ABORTED: i32 = 1235;
 
 /// A reason people can read, without the "(os error 32)".
@@ -31,6 +32,7 @@ pub fn describe(e: &io::Error) -> String {
         80 | 183 => "Something of that name is already there",
         206 => "The name is too long for the destination",
         123 => "The destination does not accept this name",
+        ERROR_FILE_TOO_LARGE => "Too large for the drive it goes to (a FAT32 drive holds files of up to 4 GB)",
         1920 => "The file cannot be accessed by the system",
         ERROR_REQUEST_ABORTED => "Cancelled",
         _ => "",
@@ -55,6 +57,34 @@ pub fn is_disk_full(e: &io::Error) -> bool {
 
 pub fn is_cancelled(e: &io::Error) -> bool {
     e.raw_os_error() == Some(ERROR_REQUEST_ABORTED)
+}
+
+/// The most one file can hold on a FAT32 drive: 4 GB less one byte.
+pub const FAT32_FILE_MAX: u64 = u32::MAX as u64;
+
+/// A failed copy's "disk full" told from "this file is too big for that drive". Windows answers
+/// disk full when a file of 4 GB or more goes to a FAT32 drive (many USB sticks), however much
+/// room the drive has: freeing space never helps, and every later file would still fit. So a file
+/// past FAT32's limit (`size`) that failed as disk full on a drive with room for all of it
+/// (`free`: its free bytes once the copy's temp file is gone) fails as too large instead, and
+/// the sync goes on. Unknown free space, a smaller file or any other error stay as they are.
+pub fn full_or_too_big(e: io::Error, size: u64, free: Option<u64>) -> io::Error {
+    if is_disk_full(&e) && size > FAT32_FILE_MAX && free.is_some_and(|f| f >= size) { io::Error::from_raw_os_error(ERROR_FILE_TOO_LARGE) } else { e }
+}
+
+/// The bytes free for this user on the drive a folder is on; None when Windows does not say.
+pub fn free_space(dir: &Path) -> Option<u64> {
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    // The folder with its separator, as GetDiskFreeSpaceExW takes a share's.
+    let mut w = wide(dir);
+    w.pop();
+    if w.last() != Some(&u16::from(b'\\')) {
+        w.push(u16::from(b'\\'));
+    }
+    w.push(0);
+    let mut free = 0u64;
+    // SAFETY: a NUL-ended path and an out-pointer; the other counts are not asked for.
+    (unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) } != 0).then_some(free)
 }
 
 struct Ctx<'a> {
