@@ -250,7 +250,7 @@ pub fn compare(p: &Pair, data: &Path, place: &pair::Place, ctl: &Control) -> Res
     // A side that holds no file VibeSync would sync, planned as a first sync (no state used) while
     // the pair is known to have synced before: emptied together with its VibeSync folder, or its
     // state lost. Said as it is, instead of the first-sync note, and asked about at Sync.
-    let emptied = (p.mode == Mode::TwoWay).then(|| emptied_side(&plan, synced_before(p, data, state_says, !place.read_only))).flatten().map(|(sd, _)| sd);
+    let emptied = (p.mode == Mode::TwoWay).then(|| emptied_side(&plan, synced_before(p, data, state_says, !place.read_only, place.drive))).flatten().map(|(sd, _)| sd);
     if let Some(sd) = emptied {
         let w = if sd == Side::Left { "left" } else { "right" };
         notes.retain(|n| !n.starts_with(&format!("The {w} folder is not as this pair last synced it")));
@@ -267,9 +267,9 @@ pub fn compare(p: &Pair, data: &Path, place: &pair::Place, ctl: &Control) -> Res
 /// (the state or the pair's own folder may be gone, a marker zeroed by a killed
 /// sync). A new pair has none of them; a last result from before the pair's folders changed is no
 /// memory (`Last::is_of`). `keep_aside`: whether a damaged last result is kept aside (never by a
-/// copy that writes nothing).
-pub fn synced_before(p: &Pair, data: &Path, state_says: bool, keep_aside: bool) -> bool {
-    state_says || matches!(pair::read_last_with(data, keep_aside), Ok(Some(l)) if l.is_of(p, || state::gen_on_disk(&state::path(data)).ok())) || [Side::Left, Side::Right].iter().any(|&s| pair::marker_bytes(p.root(s), &p.id).is_some_and(|b| marker_remembers(p, s, &b)))
+/// copy that writes nothing). `drive`: a portable copy's drive (`State::is_of`).
+pub fn synced_before(p: &Pair, data: &Path, state_says: bool, keep_aside: bool, drive: Option<char>) -> bool {
+    state_says || matches!(pair::read_last_with(data, keep_aside), Ok(Some(l)) if l.is_of(p, || pair::state_is_of(p, data, drive))) || [Side::Left, Side::Right].iter().any(|&s| pair::marker_bytes(p.root(s), &p.id).is_some_and(|b| marker_remembers(p, s, &b)))
 }
 
 /// Whether this marker's bytes remember a sync of pair `p` on `side`: this pair's and

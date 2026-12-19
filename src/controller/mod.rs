@@ -714,7 +714,7 @@ impl App {
         match pair::read_last_with(&self.data_dir(id), !self.env.place.read_only()) {
             Ok(l) => {
                 self.last_unread.borrow_mut().remove(id);
-                if let Some(l) = l.filter(|l| self.pair(id).is_none_or(|p| l.is_of(&p, || crate::state::gen_on_disk(&crate::state::path(&self.data_dir(id))).ok()))) {
+                if let Some(l) = l.filter(|l| self.pair(id).is_none_or(|p| l.is_of(&p, || pair::state_is_of(&p, &self.data_dir(id), self.place().drive)))) {
                     self.lasts.borrow_mut().insert(id.to_string(), l);
                 }
             }

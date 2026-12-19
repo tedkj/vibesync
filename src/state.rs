@@ -164,22 +164,15 @@ impl State {
         writeln!(w, "end\t{}", self.recs.len())
     }
 
-    pub fn read_from(rd: &mut impl BufRead) -> Result<State, String> {
+    /// Just the header (pair, folders, generation), no records: the first five lines.
+    pub fn read_header(rd: &mut impl BufRead) -> Result<State, String> {
         let mut line = String::new();
-        let mut next = |line: &mut String| -> Result<bool, String> {
-            line.clear();
-            let n = rd.read_line(line).map_err(|e| e.to_string())?;
-            while line.ends_with('\n') || line.ends_with('\r') {
-                line.pop();
-            }
-            Ok(n > 0)
-        };
-        if !next(&mut line)? || line != MAGIC {
+        if !next_line(rd, &mut line)? || line != MAGIC {
             return Err("not a VibeSync state file".into());
         }
         let mut s = State::default();
         let mut header = |key: &str, line: &mut String| -> Result<String, String> {
-            if !next(line)? {
+            if !next_line(rd, line)? {
                 return Err("cut short".into());
             }
             match line.split_once('\t') {
@@ -191,8 +184,14 @@ impl State {
         s.pair = header("pair", &mut line)?;
         s.left = header("left", &mut line)?;
         s.right = header("right", &mut line)?;
+        Ok(s)
+    }
+
+    pub fn read_from(rd: &mut impl BufRead) -> Result<State, String> {
+        let mut s = State::read_header(rd)?;
+        let mut line = String::new();
         loop {
-            if !next(&mut line)? {
+            if !next_line(rd, &mut line)? {
                 return Err("cut short (no end line)".into());
             }
             if let Some(n) = line.strip_prefix("end\t") {
@@ -222,6 +221,16 @@ impl State {
         }
         Ok(s)
     }
+}
+
+/// The next line, its line end taken off; false at the end of the file.
+fn next_line(rd: &mut impl BufRead, line: &mut String) -> Result<bool, String> {
+    line.clear();
+    let n = rd.read_line(line).map_err(|e| e.to_string())?;
+    while line.ends_with('\n') || line.ends_with('\r') {
+        line.pop();
+    }
+    Ok(n > 0)
 }
 
 /// `%`, tabs and line ends in a name would break the line format: written as `%25`, `%09`, ...
@@ -331,6 +340,17 @@ pub fn gen_on_disk(path: &Path) -> std::io::Result<u64> {
     rd.read_line(&mut a)?;
     rd.read_line(&mut b)?;
     Ok(b.trim_end().strip_prefix("gen\t").and_then(|g| g.parse().ok()).unwrap_or(0))
+}
+
+/// Just the header of the state on disk (`State::read_header`): None when there is none or it is
+/// not one that can be read as a state.
+pub fn header_on_disk(path: &Path) -> std::io::Result<Option<State>> {
+    let f = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    Ok(State::read_header(&mut std::io::BufReader::new(f)).ok())
 }
 
 /// Whole or not at all: a temp file of this process's, then renamed over the old one.

@@ -581,18 +581,24 @@ pub struct Last {
 }
 
 impl Last {
-    /// Whether this result is a memory of the pair as it is now. It is the old folders' only while
-    /// the forget of their sync (`Pair::forgotten`: the folders changed) has not been followed by a
-    /// sync of the new ones: it started before that second and the pair's state on disk
-    /// (`state_gen`, asked only then: 0 none, None unreadable) is not a new one, still the
-    /// forgotten generation or gone with it. Such a result is on disk only because taking it away
-    /// waits for the change's save or failed, and counts as gone. A sync of the new folders writes
-    /// a state of a new generation, so its result counts whatever the clocks of the PCs that
-    /// edited and synced said: the edit's second comes from one PC's clock, the sync's from
-    /// another's.
-    pub fn is_of(&self, p: &Pair, state_gen: impl FnOnce() -> Option<u64>) -> bool {
-        p.forgotten == 0 || self.when >= p.forgotten || state_gen().is_some_and(|g| g != 0 && g != p.forgotten_gen)
+    /// Whether this result is a memory of the pair as it is now. One from a sync that started
+    /// before the pair's sync was forgotten on purpose (`Pair::forgotten`: its folders changed)
+    /// counts only when the pair's state on disk is of its current folders (`state_is_of_these`,
+    /// asked only then: `state_is_of`). Otherwise it is the old folders' result, on disk only
+    /// because taking it away waits for the change's save or failed, or written by a sync of the
+    /// old folders that ended after the edit, and counts as gone. A sync of the new folders saves
+    /// a state of them, so its result counts whatever the clocks of the PCs that edited and synced
+    /// said: the edit's second comes from one PC's clock, the sync's from another's.
+    pub fn is_of(&self, p: &Pair, state_is_of_these: impl FnOnce() -> bool) -> bool {
+        p.forgotten == 0 || self.when >= p.forgotten || state_is_of_these()
     }
+}
+
+/// Whether the pair's state on disk (in its data folder `data`) is of its current folders, by its
+/// header alone (`State::is_of`; `drive`: a portable copy's drive). None, or one that cannot be
+/// read, is not.
+pub fn state_is_of(p: &Pair, data: &Path, drive: Option<char>) -> bool {
+    matches!(crate::state::header_on_disk(&crate::state::path(data)), Ok(Some(s)) if s.is_of(&p.id, &p.left, &p.right, drive))
 }
 
 pub fn load_last(dir: &Path) -> Option<Last> {

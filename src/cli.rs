@@ -1413,7 +1413,7 @@ fn pairs_cmd(s: &Services, call: &Call) -> Outcome<J> {
             let dir = pair::pair_dir(&s.paths.local_data, &p.id);
             // A last result from before the pair's folders changed is none (`Last::is_of`).
             let (l, st) = match read_last(&dir, s) {
-                (Some(l), _) if !l.is_of(p, || state_gen(&dir, s).ok()) => (None, "none"),
+                (Some(l), _) if !l.is_of(p, || state_is_of(p, &dir, s)) => (None, "none"),
                 r => r,
             };
             (l, st, busy(&dir, s))
@@ -2469,6 +2469,22 @@ fn state_gen(data: &Path, s: &Services) -> Result<u64, Failure> {
     Ok(text.lines().nth(1).and_then(|l| l.trim_end().strip_prefix("gen\t")).and_then(|g| g.parse().ok()).unwrap_or(0))
 }
 
+/// Whether the pair's state on disk is of its current folders, by its header alone
+/// (`pair::state_is_of`'s rule), read through the path rule and the guard's own handle (a link
+/// there is refused, never followed), at most `HEADER_CAP` bytes. None, or one that cannot be read
+/// or understood, is not.
+fn state_is_of(p: &Pair, data: &Path, s: &Services) -> bool {
+    use std::io::Read;
+    let path = state::path(data);
+    let Ok(c) = guard::check_path(&path, &s.cwd, s) else { return false };
+    let Ok(f) = guard::open_input(&c) else { return false };
+    State::read_header(&mut std::io::BufReader::new(f.take(HEADER_CAP))).is_ok_and(|h| h.is_of(&p.id, &p.left, &p.right, s.drive()))
+}
+
+/// The most bytes of a last-sync state's header read: its two folders at the longest path Windows
+/// takes, and the rest.
+const HEADER_CAP: u64 = 256 * 1024;
+
 /// The state and the markers, as the window's compare takes them (`run::compare`): two-way, a state
 /// that cannot be read stops the compare; a damaged one is a note (left where it is); a state of
 /// other folders, or a side whose marker is not this sync's, makes a first sync (a note). One way,
@@ -2549,7 +2565,7 @@ fn before(p: &Pair, mode: Mode, left: &SideAt, right: &SideAt, s: &Services, rec
             state = Some(st);
         }
     }
-    let remembered = synced_before || marker_memory || read_last(&data, s).0.is_some_and(|l| l.is_of(p, || Some(generation)));
+    let remembered = synced_before || marker_memory || read_last(&data, s).0.is_some_and(|l| l.is_of(p, || of_these));
     Ok(Before { state, notes, markers, synced_before, generation, marker_gens, remembered })
 }
 
