@@ -657,6 +657,33 @@ pub fn try_lock(dir: &Path) -> Result<Lock, (bool, String)> {
     Ok(lock)
 }
 
+/// A lock file nobody holds, taken away. A sync's lock goes when its handle closes, also when the
+/// process dies; only a power cut leaves the file behind, and from then on the pair would read as
+/// being synced (the command line's `busy`) until something opened it. If `lock` is in the pair's
+/// folder it is opened as itself with no sharing and deleted as that handle closes; one a running
+/// sync holds refuses the open and stays as it is. Nothing is made: no folder, no file. The
+/// window's compare calls it, so a pair with nothing to sync is freed too.
+pub fn clear_stale_lock(dir: &Path) {
+    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, OPEN_EXISTING};
+    // Seen in a listing first: no handle is opened on a folder that holds no lock, so a sync that
+    // starts right now in another VibeSync is not refused by this look.
+    let there = std::fs::read_dir(dir).is_ok_and(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case("lock")));
+    if !there {
+        return;
+    }
+    let w = crate::host::wide_path(&dir.join("lock"));
+    // SAFETY: a NUL-ended path alive for the call; only a file that is there is opened, as itself
+    // (a link planted at the name is what goes, never what it leads to); the handle is closed once,
+    // right below.
+    unsafe {
+        let h = CreateFileW(w.as_ptr(), GENERIC_READ | GENERIC_WRITE, 0, std::ptr::null(), OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT, std::ptr::null_mut());
+        if h != INVALID_HANDLE_VALUE {
+            CloseHandle(h);
+        }
+    }
+}
+
 // ---------- pairs.json ----------
 
 /// One change of the window's to the list of pairs, kept until it is in the file and put onto

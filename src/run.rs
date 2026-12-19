@@ -176,6 +176,12 @@ pub fn compare(p: &Pair, data: &Path, place: &pair::Place, ctl: &Control) -> Res
     if let Some(why) = if pr.one_folder { Some(pair::ONE_FOLDER.to_string()) } else { pr.nested.map(pair::nested_error) } {
         return Err(format!("{why} Nothing was compared; change the pair's folders."));
     }
+    // A lock file a power cut left in the pair's own folder reads as a sync under way (to the
+    // command line, for good) until something opens it, and a sync, which would, is never offered
+    // for a pair with nothing to sync: every compare frees it. Never in a copy that writes nothing.
+    if !place.read_only {
+        pair::clear_stale_lock(data);
+    }
     let path = state::path(data);
     let mut notes = Vec::new();
     for (i, side) in [Side::Left, Side::Right].into_iter().enumerate() {
