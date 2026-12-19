@@ -216,7 +216,8 @@ pub fn portable_dir(exe: &Path) -> Option<PathBuf> {
 }
 
 /// The mode for an exe at `exe` (its final path). The window's alone: it writes a probe file.
-/// A link at `VibeSync-data` makes the copy read-only: nothing is written through it.
+/// A link at `VibeSync-data`, or at `config` or `local` right under it, makes the copy read-only:
+/// nothing is written through it.
 pub fn detect(exe: &Path) -> Mode {
     let Some(dir) = portable_dir(exe) else { return Mode::Installed };
     if writable(&dir) && !data_root_is_link(&dir) { Mode::Portable { dir } } else { Mode::ReadOnly { dir } }
@@ -230,7 +231,8 @@ pub fn paths(dir: &Path) -> crate::host::Paths {
 
 /// Makes `<dir>\VibeSync-data`, one folder and nothing above it (an existing one is fine), right
 /// before the command line's first write into a portable copy's folders. The shared guard makes
-/// the folders below it; a link planted at the name is refused before that (`data_root_is_link`).
+/// the folders below it; a link planted at the name, or at `config` or `local` under it, is refused
+/// before that (`data_root_is_link`).
 pub fn make_data_root(dir: &Path) -> std::io::Result<()> {
     match std::fs::create_dir(dir.join(DATA)) {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
@@ -238,11 +240,19 @@ pub fn make_data_root(dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Whether `<dir>\VibeSync-data` is a link (a junction or a symbolic link), judged as itself.
+/// Whether `<dir>\VibeSync-data`, or the `config` or `local` folder right under it, is a link (a
+/// junction or a symbolic link), each judged as itself: everything VibeSync keeps is in those two
+/// folders, so a link at any of the three names would lead all of it elsewhere.
 pub fn data_root_is_link(dir: &Path) -> bool {
+    data_link(dir).is_some()
+}
+
+/// The first of `VibeSync-data`, `VibeSync-data\config` and `VibeSync-data\local` that is a link.
+pub fn data_link(dir: &Path) -> Option<PathBuf> {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    std::fs::symlink_metadata(dir.join(DATA)).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+    let data = dir.join(DATA);
+    [data.clone(), data.join("config"), data.join("local")].into_iter().find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0))
 }
 
 /// The drive letter a path is on (`C` for `C:\x`), None for a share or anything else.

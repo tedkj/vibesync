@@ -117,6 +117,9 @@ pub struct Place {
     /// This PC's id (`portable::machine_id`): a one-way pair saved on another PC is said to be
     /// from there (`Pair::from_another_pc`).
     pub machine: Option<String>,
+    /// A portable copy that writes nothing (its folder cannot be written, or a link is where its
+    /// data goes): a damaged sync record or last result is left where it is, never kept aside.
+    pub read_only: bool,
 }
 
 /// The note a one-way pair from another PC gets (`Pair::from_another_pc`) before it syncs.
@@ -585,6 +588,12 @@ pub fn load_last(dir: &Path) -> Option<Last> {
 /// Err when it is there but cannot be read right now (unknown, never "never synced"); a damaged
 /// one is kept aside as last.json.broken (none from then on: the next sync writes a new one).
 pub fn read_last(dir: &Path) -> std::io::Result<Option<Last>> {
+    read_last_with(dir, true)
+}
+
+/// `read_last`, saying whether a damaged file is kept aside (`keep_aside`) or left exactly where
+/// it is: a copy that writes nothing (a read-only portable one) renames nothing either.
+pub fn read_last_with(dir: &Path, keep_aside: bool) -> std::io::Result<Option<Last>> {
     let path = dir.join("last.json");
     let b = match std::fs::read(&path) {
         Ok(b) => b,
@@ -594,7 +603,9 @@ pub fn read_last(dir: &Path) -> std::io::Result<Option<Last>> {
     match serde_json::from_slice(&b) {
         Ok(l) => Ok(Some(l)),
         Err(_) => {
-            let _ = std::fs::rename(&path, crate::prefs::broken_path(&path));
+            if keep_aside {
+                let _ = std::fs::rename(&path, crate::prefs::broken_path(&path));
+            }
             Ok(None)
         }
     }
@@ -776,6 +787,8 @@ impl Pairs {
         let (v, warn) = match self.read(tries)? {
             OnDisk::Missing => (Vec::new(), None),
             OnDisk::List(v) => (v, None),
+            // Memory only: nothing is renamed or deleted, the damaged file stays where it is.
+            OnDisk::Damaged if self.memory_only => (Vec::new(), Some(format!("The list of pairs could not be read; it is left as it is ({}).", self.path.display()))),
             OnDisk::Damaged => (Vec::new(), Some(self.keep_aside())),
         };
         *locked(&self.own) = v.clone();

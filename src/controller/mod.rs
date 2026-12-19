@@ -313,7 +313,7 @@ impl App {
     pub(crate) fn place(&self) -> pair::Place {
         let mut own = vec![self.env.config.clone(), self.env.local.clone()];
         own.extend(self.env.also.iter().cloned());
-        pair::Place { own, drive: self.env.place.dir().and_then(crate::portable::drive_of), machine: crate::portable::machine_id() }
+        pair::Place { own, drive: self.env.place.dir().and_then(crate::portable::drive_of), machine: crate::portable::machine_id(), read_only: self.env.place.read_only() }
     }
 
     /// What a pair whose folders are chosen now records as its PC (`Pair::machine`): this PC's id
@@ -707,7 +707,7 @@ impl App {
 
     /// A pair's last.json into the list's memory: none, a result, or unknown.
     pub(crate) fn load_last(&self, id: &str) {
-        match pair::read_last(&self.data_dir(id)) {
+        match pair::read_last_with(&self.data_dir(id), !self.env.place.read_only()) {
             Ok(l) => {
                 self.last_unread.borrow_mut().remove(id);
                 if let Some(l) = l {

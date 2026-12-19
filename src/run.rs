@@ -191,7 +191,7 @@ pub fn compare(p: &Pair, data: &Path, place: &pair::Place, ctl: &Control) -> Res
     // last result and the markers are the others: `synced_before`).
     let mut state_says = false;
     if p.mode == Mode::TwoWay {
-        match state::load(&path, 10) {
+        match state::load_with(&path, 10, !place.read_only) {
             Err(e) => return Err(format!("Cannot read the last-sync state ({}): {}. Nothing was compared; try again.", path.display(), describe(&e))),
             Ok(state::Loaded::None) => {}
             Ok(state::Loaded::Damaged(msg)) => notes.push(msg),
@@ -244,7 +244,7 @@ pub fn compare(p: &Pair, data: &Path, place: &pair::Place, ctl: &Control) -> Res
     // A side that holds no file VibeSync would sync, planned as a first sync (no state used) while
     // the pair is known to have synced before: emptied together with its VibeSync folder, or its
     // state lost. Said as it is, instead of the first-sync note, and asked about at Sync.
-    let emptied = (p.mode == Mode::TwoWay).then(|| emptied_side(&plan, synced_before(p, data, state_says))).flatten().map(|(sd, _)| sd);
+    let emptied = (p.mode == Mode::TwoWay).then(|| emptied_side(&plan, synced_before(p, data, state_says, !place.read_only))).flatten().map(|(sd, _)| sd);
     if let Some(sd) = emptied {
         let w = if sd == Side::Left { "left" } else { "right" };
         notes.retain(|n| !n.starts_with(&format!("The {w} folder is not as this pair last synced it")));
@@ -259,9 +259,10 @@ pub fn compare(p: &Pair, data: &Path, place: &pair::Place, ctl: &Control) -> Res
 /// Whether the pair is known to have synced before, by any of its memories: its last-sync state
 /// (`state_says`), its last result (`last.json`), or this pair's marker on either side
 /// (the state or the pair's own folder may be gone, a marker zeroed by a killed
-/// sync). A new pair has none of them.
-pub fn synced_before(p: &Pair, data: &Path, state_says: bool) -> bool {
-    state_says || matches!(pair::read_last(data), Ok(Some(_))) || [Side::Left, Side::Right].iter().any(|&s| pair::marker_bytes(p.root(s), &p.id).is_some_and(|b| marker_remembers(p, s, &b)))
+/// sync). A new pair has none of them. `keep_aside`: whether a damaged last result is kept aside
+/// (never by a copy that writes nothing).
+pub fn synced_before(p: &Pair, data: &Path, state_says: bool, keep_aside: bool) -> bool {
+    state_says || matches!(pair::read_last_with(data, keep_aside), Ok(Some(_))) || [Side::Left, Side::Right].iter().any(|&s| pair::marker_bytes(p.root(s), &p.id).is_some_and(|b| marker_remembers(p, s, &b)))
 }
 
 /// Whether this marker's bytes remember a sync of pair `p` on `side`: this pair's and

@@ -651,16 +651,21 @@ impl Services {
     /// A fresh portable copy has no `VibeSync-data` yet, and the shared guard (and the run
     /// machinery) makes only the folders from the data folder down: right before a write into it,
     /// the one above is made. A stick that cannot be written fails in the guard, with its own answer.
-    /// A link at `VibeSync-data` is refused here: the guard's walk goes through a link above the
-    /// data folder, so the command line never writes through one.
+    /// A link at `VibeSync-data` (or right under it) is refused here: the guard's walk goes through
+    /// a link above the data folder, so the command line never writes through one.
     fn ready(&self) -> Result<(), Failure> {
         if let Some(dir) = &self.portable {
             let _ = crate::portable::make_data_root(dir);
-            if crate::portable::data_root_is_link(dir) {
-                return Err(Failure::refused("VibeSync-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link").with_path(&dir.join(crate::portable::DATA)));
-            }
         }
-        Ok(())
+        self.linked().map_or(Ok(()), Err)
+    }
+
+    /// The refusal of a portable copy whose `VibeSync-data`, or the `config` or `local` folder
+    /// right under it, is a link: no command reads or writes through one (`body` asks before any
+    /// command, `ready` again right before a write). Nothing is made or opened to find out.
+    fn linked(&self) -> Option<Failure> {
+        let link = crate::portable::data_link(self.portable.as_deref()?)?;
+        Some(Failure::refused("VibeSync-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link").with_path(&link))
     }
 
     /// What a pair whose folders are chosen now records as its PC (`Pair::machine`): this PC's id
@@ -1199,6 +1204,14 @@ pub fn execute(args: &[OsString], s: &Services) -> (String, i32) {
 
 /// What the command came to (`execute`'s body).
 fn body(l: Line, call: &Call, s: &Services, off_pc: &[PathBuf]) -> Outcome<J> {
+    // A portable copy whose data folder is a link: every command but help and version would read
+    // or write through it, so none runs.
+    if !matches!(l, Line::Core)
+        && off_pc.is_empty()
+        && let Some(f) = s.linked()
+    {
+        return Outcome::fail(f);
+    }
     match l {
         // `cli_core` answers these itself.
         Line::Core => Outcome { result: None, error: None },
