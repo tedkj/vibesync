@@ -277,7 +277,7 @@ const VERSIONS: Cmd = Cmd {
 };
 
 /// What `add-pair` and `edit-pair` answer: the pair as saved.
-const PAIR_RESULT: &str = "summary (the pair's name, cleaned, and what changed; never a path), pair { id, name, left, right (as saved; on a portable copy's own drive, under its letter now), mode (mode_values), compare (compare_values), exclusions [ as saved ], keep_days, compare_on_open }, changed [ the settings that changed: name, left, right, mode, compare, exclusions, keep_days, compare_on_open ] (edit-pair), first_sync_next (edit-pair: a folder changed, so the pair's last-sync state and last result were taken away, as the window does: a two-way pair's next sync is a first sync, which removes nothing; a mirror's next sync still removes on the right what the left lacks).";
+const PAIR_RESULT: &str = "summary (the pair's name, cleaned, and what changed; never a path), pair { id, name, left, right (as saved; on a portable copy's own drive, under its letter now), mode (mode_values), compare (compare_values), exclusions [ as saved ], keep_days, compare_on_open }, changed [ the settings that changed: name, left, right, mode, compare, exclusions, keep_days, compare_on_open ] (edit-pair), first_sync_next (edit-pair: a folder changed, so the pair's last-sync state and last result were taken away, as the window does: a two-way pair's next sync is a first sync, which removes nothing; a mirror's next sync still removes on the right what the left lacks), note (edit-pair, only when the change was saved but the old last-sync state could not be taken away after it: says so, with the reason's word; that state and last result are of the old folders and are not used, so the answer is still a saved change, never to be retried).";
 
 const PAIR_NOTES: &[&str] = &[
     "Refused, nothing saved: pair_check (the window's own check of the pair says no: error.detail has its words), same_folder, nested (one folder inside the other, also by a link), system_folder (a folder that is the Windows drive's root, your user folder or one above it, or in Windows or Program Files; other drive roots are fine; a pair saved before this rule keeps its folders), own_folder (a folder that is, holds or is inside VibeSync's own data folder), name_taken, pair_exists (another pair syncs these two folders), side_missing, not_connected, side_link (a folder's path goes through a link, which the command line never follows), the path rule's words for a folder (a share is taken on a server one of the saved pairs names or with a drive letter mapped to it), pairs_damaged, pairs_unreadable, syncing (the pair is being synced right now), busy (state pairs_busy: another VibeSync-cli.exe is changing the pairs), link or another own-folder word (edit-pair: the pair's own data folder, where its old state is taken away first, is not a plain folder of VibeSync's).",
@@ -1703,22 +1703,23 @@ fn edit_pair_cmd(q: &PairLine, s: &Services) -> Result<J, Failure> {
     // The state is of the old folders (it says so itself, too): it goes only once the list with
     // the new folders is in the file, so a save refused for any reason (pairs.json in use, a
     // folder that cannot be opened) leaves the pair's last sync remembered. A forget refused after
-    // the save (its folder changed meanwhile) is said: the pair is saved, and the old state is of
-    // other folders, so it is not used.
-    if moved {
-        forget_sync(&p.id, s).map_err(|mut f| {
-            f.message = format!("Saved {name}, but its last-sync state could not be taken away; it is of the old folders, so its next compare does not use it.");
-            f
-        })?;
+    // the save (its folder changed meanwhile) is a note on the saved result, never an error: the
+    // pair is saved, and the old state and last result are of other folders, so they are not used.
+    let kept = if moved { forget_sync(&p.id, s).err() } else { None };
+    let what = changed.iter().filter_map(J::as_str).collect::<Vec<&str>>().join(", ");
+    let mut fields = vec![("pair", pair_full_json(&p)), ("changed", J::Arr(changed)), ("first_sync_next", J::from(moved))];
+    let note = kept.map(|f| format!("Its old last-sync state could not be taken away ({}); it is of the old folders, so it is not used.", f.state.unwrap_or(f.code)));
+    if let Some(n) = &note {
+        fields.push(("note", J::from(n.clone())));
     }
-    let what: Vec<&str> = changed.iter().filter_map(J::as_str).collect();
     Ok(J::result(
-        format!("Saved {name}: {} changed.{}", what.join(", "), match (moved, p.mode) {
-            (false, _) => "",
-            (true, Mode::TwoWay) => " Its next sync is a first sync (nothing is removed).",
-            (true, _) => " Its last-sync state went; a one-way sync plans as before (a mirror removes on the right what the left lacks).",
-        }),
-        vec![("pair", pair_full_json(&p)), ("changed", J::Arr(changed)), ("first_sync_next", J::from(moved))],
+        format!("Saved {name}: {what} changed.{}{}", match (moved, p.mode, note.is_some()) {
+            (false, ..) => "",
+            (true, Mode::TwoWay, _) => " Its next sync is a first sync (nothing is removed).",
+            (true, _, false) => " Its last-sync state went; a one-way sync plans as before (a mirror removes on the right what the left lacks).",
+            (true, _, true) => " A one-way sync plans as before (a mirror removes on the right what the left lacks).",
+        }, note.as_ref().map(|n| format!(" {n}")).unwrap_or_default()),
+        fields,
     ))
 }
 
