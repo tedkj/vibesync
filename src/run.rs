@@ -579,11 +579,14 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
         done_bytes: 0,
     };
     // Leftover temp copies of an interrupted sync: into old versions (never simply deleted). Only
-    // on the sides this sync writes (never the one-way source) and only this pair's own; any other
-    // name of that shape is left where it is.
+    // on the sides this sync writes and only this pair's own; any other name of that shape is left
+    // where it is. The one-way source is such a side only when the person chose a row that
+    // changes it (copy left, remove left, keep both): a copy there can leave a temp file too, and
+    // as proposed the source stays unwritten.
+    let source_chosen = req.plan.rows.iter().any(|r| r.effective.writes(Side::Left) || r.effective == Action::RemoveLeft);
     for (side, rel) in &req.plan.temps {
         let name = rel.rsplit('\\').next().unwrap_or(rel);
-        if sides.contains(side) && plan::is_own_temp(name, &p.id) {
+        if (sides.contains(side) || source_chosen) && plan::is_own_temp(name, &p.id) {
             let _ = x.aside(*side, rel);
         }
     }
@@ -656,9 +659,12 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
     let _ = pair::save_last(req.data, &Last { when: req.now, outcome: rep.outcome, line: rep.message.clone() });
     if !lost {
         ctl.set(|l| l.phase = Phase::Tidying);
-        // Old versions pruned only on the sides this sync writes: the one-way source stays unwritten.
+        // Old versions pruned on both sides, also one way: a row the person chose (copy left,
+        // remove left, keep both) puts them in the source too, in this sync or an earlier one, and
+        // they are kept for the pair's days like any other. Only this pair's own are touched, and
+        // a source that has none is only looked at.
         let mut left = Vec::new();
-        for &side in sides {
+        for side in [Side::Left, Side::Right] {
             left.extend(versions::prune(p.root(side), &p.id, p.keep_days, today, &|| ctl.cancelled()).left);
         }
         if !left.is_empty() {
