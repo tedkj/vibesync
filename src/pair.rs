@@ -581,12 +581,17 @@ pub struct Last {
 }
 
 impl Last {
-    /// Whether this result is a memory of the pair as it is now: from a sync that started in or
-    /// after the second the pair's sync was last forgotten on purpose (`Pair::forgotten`: its
-    /// folders changed). An older one is of the old folders, still on disk only because taking it
-    /// away waits for the change's save (`Change::Forget`) or failed, and counts as gone.
-    pub fn is_of(&self, p: &Pair) -> bool {
-        p.forgotten == 0 || self.when >= p.forgotten
+    /// Whether this result is a memory of the pair as it is now. It is the old folders' only while
+    /// the forget of their sync (`Pair::forgotten`: the folders changed) has not been followed by a
+    /// sync of the new ones: it started before that second and the pair's state on disk
+    /// (`state_gen`, asked only then: 0 none, None unreadable) is not a new one, still the
+    /// forgotten generation or gone with it. Such a result is on disk only because taking it away
+    /// waits for the change's save or failed, and counts as gone. A sync of the new folders writes
+    /// a state of a new generation, so its result counts whatever the clocks of the PCs that
+    /// edited and synced said: the edit's second comes from one PC's clock, the sync's from
+    /// another's.
+    pub fn is_of(&self, p: &Pair, state_gen: impl FnOnce() -> Option<u64>) -> bool {
+        p.forgotten == 0 || self.when >= p.forgotten || state_gen().is_some_and(|g| g != 0 && g != p.forgotten_gen)
     }
 }
 
