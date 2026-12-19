@@ -662,9 +662,13 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
         // Old versions pruned on both sides, also one way: a row the person chose (copy left,
         // remove left, keep both) puts them in the source too, in this sync or an earlier one, and
         // they are kept for the pair's days like any other. Only this pair's own are touched, and
-        // a source that has none is only looked at.
+        // a source that has none is not judged at all: whatever else is at its `.vibesync` (a
+        // link VibeSync never made) is not ours to report on a side the pair does not write.
         let mut left = Vec::new();
         for side in [Side::Left, Side::Right] {
+            if !sides.contains(&side) && !versions::holds_own(p.root(side), &p.id) {
+                continue;
+            }
             left.extend(versions::prune(p.root(side), &p.id, p.keep_days, today, &|| ctl.cancelled()).left);
         }
         if !left.is_empty() {

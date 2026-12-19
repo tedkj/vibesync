@@ -175,6 +175,14 @@ pub struct Pruned {
     pub left: Vec<String>,
 }
 
+/// Does this side hold any of `owner`'s old versions? Looked at through the held store like a
+/// prune; no store, or a link at `.vibesync` or `versions`, holds none.
+pub fn holds_own(root: &Path, owner: &str) -> bool {
+    let Ok(v) = crate::held::pin_in(root, &versions_rel()) else { return false };
+    let Ok(list) = v.list() else { return false };
+    list.iter().any(|e| crate::time::parse_run_id(&e.name).is_some() && tag_of(&v, &format!("{}.owner", e.name), owner).is_some())
+}
+
 /// `owner`'s version folders on this side older than `keep_days` (by their name, the sync's
 /// local start) are deleted; 0 keeps everything. Folders of other pairs (or of nobody) are never
 /// touched. `stop` is asked before each folder. Everything goes through the held store:
