@@ -1577,13 +1577,22 @@ fn edit_exclusions(list: &mut Vec<String>, q: &PairLine) {
 /// (`own_folder`), each file judged by its own handle; the folder itself stays. How many went.
 fn forget_sync(id: &str, s: &Services) -> Result<usize, Failure> {
     let path = pair::pair_dir(&s.paths.local_data, id);
-    match guard::own_folder(&s.paths.local_data, &["pairs", id], false) {
-        Err(guard::WalkRefusal::Missing { .. }) => Ok(0),
-        Err(w) => Err(own_failure(&path, w)),
-        Ok(f) => {
+    match pair_folder(id, s)? {
+        None => Ok(0),
+        Some(f) => {
             let state = state::path(Path::new("")).file_name().map(OsStr::to_os_string).unwrap_or_default();
             f.prune(&|n: &OsStr| n == state.as_os_str() || n.eq_ignore_ascii_case("last.json"), Duration::ZERO).map_err(|e| Failure::new("io", "The pair's last-sync state could not be taken away, so nothing was saved.").with_detail(at_words(&e)).with_path(&path))
         }
+    }
+}
+
+/// The pair's own data folder held as itself (`own_folder`): None when it is not there; a link
+/// or a folder that cannot be opened is refused.
+fn pair_folder(id: &str, s: &Services) -> Result<Option<guard::OwnFolder>, Failure> {
+    match guard::own_folder(&s.paths.local_data, &["pairs", id], false) {
+        Err(guard::WalkRefusal::Missing { .. }) => Ok(None),
+        Err(w) => Err(own_failure(&pair::pair_dir(&s.paths.local_data, id), w)),
+        Ok(f) => Ok(Some(f)),
     }
 }
 
@@ -1687,6 +1696,11 @@ fn edit_pair_cmd(q: &PairLine, s: &Services) -> Result<J, Failure> {
         // Folders chosen on this PC: the pair is this PC's now.
         p.machine = s.saved_on();
     }
+    // The pair's own folder, where its last sync is forgotten after the save, is opened as itself
+    // first: one the forget would refuse (a link) refuses the edit before anything is saved.
+    if moved {
+        pair_folder(&p.id, s)?;
+    }
     let q2 = p.clone();
     change_pairs(s, |list| {
         judge_pair(&q2, list, probe.as_ref(), s)?;
@@ -1697,8 +1711,8 @@ fn edit_pair_cmd(q: &PairLine, s: &Services) -> Result<J, Failure> {
     // The state is of the old folders (it says so itself, too): it goes only once the list with
     // the new folders is in the file, so a save refused for any reason (pairs.json in use, a
     // folder that cannot be opened) leaves the pair's last sync remembered. A forget refused after
-    // the save is said: the pair is saved, and the old state is of other folders, so it is not
-    // used.
+    // the save (its folder changed meanwhile) is said: the pair is saved, and the old state is of
+    // other folders, so it is not used.
     if moved {
         forget_sync(&p.id, s).map_err(|mut f| {
             f.message = format!("Saved {name}, but its last-sync state could not be taken away; it is of the old folders, so its next compare does not use it.");
