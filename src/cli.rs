@@ -197,7 +197,7 @@ const MAX_OPT: Opt = Opt::value(
     "--max",
     Type::Duration { min_ms: 1000, max_ms: 600_000 },
     Def::Text("110s"),
-    "The longest the command may take, 1s to 10m: when it is not done by then it stops and answers partial (state time_limit), nothing planned.",
+    "The longest the command may take, 1s to 10m: when it is not done by then it stops and answers partial (state time_limit) with what was read so far.",
 );
 
 const PLAN_ID_ARG: Arg = Arg {
@@ -366,7 +366,7 @@ const APPLY: Cmd = Cmd {
         "While apply syncs it holds each side's own folder (and the .vibesync folder inside a side it writes, made first when it is not there yet), opened as itself with reading and writing shared but never deleting: neither those folders nor any folder above them can be renamed, moved or removed until the apply ends (the window would say the pair is being synced), and a side cannot become a link meanwhile. A side on a network share or a mapped drive the person saved is held from the share's (or drive's) root down, every folder on the way opened as itself, a link at any level refused; the server keeps them in place (as it does for the window's own steps), and the side is proved the held folder by its file id where the server gives one, else by its being that plain folder still. Nothing below them is held. Before every step both sides are proved to be the held folders by their saved paths; one that is not stops the sync there: partial, state side_changed, exit 1, and that sync's state is not saved (a two-way pair's next plan is a first sync, which removes nothing).",
         "partial: the sync ran and some rows were not done (warnings), or it stopped (time_limit, stopped), or it lost a side or the disk filled (state side_lost or disk_full), or a side led elsewhere (side_changed) or a link appeared in the pair's data folder (data_link): result says exactly what was done.",
         "A file's other data streams are copied with it (Windows' own copy). A name so long that the temporary name's 13 more characters (name.<6 hex>.vstmp) would pass Windows' 255-character limit is copied through a short temporary name in the same folder (vs-<16 hex>.<6 hex>.vstmp), by the window's sync too.",
-        "Plan again for the rest: Plan again for the rest: a stopped or killed sync needs no repair (the next plan shows what is left, and a two-way pair's next sync after a kill is a first sync, which removes nothing).",
+        "Plan again for the rest: a stopped or killed sync needs no repair (the next plan shows what is left, and a two-way pair's next sync after a kill is a first sync, which removes nothing).",
     ],
     values: &[("outcome", OUTCOME_VALUES), ("result", ROW_RESULT_VALUES), ("side", SIDE_VALUES)],
     startable: true,
