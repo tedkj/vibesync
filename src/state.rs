@@ -79,9 +79,9 @@ pub fn new_gen() -> u64 {
 }
 
 impl State {
-    /// A new state of these two folders. `drive`: a portable copy's drive, whose folders are kept
-    /// as `?:\...` (`pair::kept_folder`), so the state still matches after the stick gets another
-    /// letter.
+    /// A new state of these two folders. `drive`: the drive of a portable copy on a stick
+    /// (`portable::keep_drive`), whose folders are kept as `?:\...` (`pair::kept_folder`), so the
+    /// state still matches after the stick gets another letter.
     pub fn new(pair: &str, left: &Path, right: &Path, drive: Option<char>) -> State {
         use crate::pair::kept_folder;
         State { generation: new_gen(), pair: pair.into(), left: kept_folder(left, drive), right: kept_folder(right, drive), ..State::default() }

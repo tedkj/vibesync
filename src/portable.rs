@@ -266,9 +266,18 @@ pub fn drive_of(p: &Path) -> Option<char> {
 /// kept `?:\Photos` cannot be mistaken for a real path.
 const SAME_DRIVE: &str = "?:\\";
 
-/// A folder as it is kept in pairs.json and a pair's sync record. A portable copy keeps a folder on
-/// its own drive relative to that drive (`?:\Photos`), so it still works when the stick gets
-/// another letter; every other folder as typed.
+/// The drive a portable copy keeps its own drive's folders relative to (`keep_root`): its letter
+/// when the copy sits on a removable disk (`stick`: `on_removable`), none on a fixed disk, where
+/// only the `portable` file made it portable. A stick's letter changes from PC to PC and its
+/// folders travel with it; a fixed disk's folders stay where they are when the copy's folder is
+/// moved to another drive, so there every folder is kept with its real letter.
+pub fn keep_drive(dir: &Path, stick: bool) -> Option<char> {
+    if stick { drive_of(dir) } else { None }
+}
+
+/// A folder as it is kept in pairs.json and a pair's sync record. A portable copy on a stick
+/// keeps a folder on its own drive relative to that drive (`?:\Photos`), so it still works when
+/// the stick gets another letter; every other folder as typed (`exe_drive`: `keep_drive`).
 pub fn keep_root(root: &str, exe_drive: Option<char>) -> String {
     match (exe_drive, drive_of(Path::new(root))) {
         (Some(e), Some(d)) if e == d => format!("{SAME_DRIVE}{}", &root[3..]),

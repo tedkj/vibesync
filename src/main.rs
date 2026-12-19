@@ -144,6 +144,8 @@ fn main() -> Result<(), slint::PlatformError> {
     // old binding is gone (`dev_probe`).
     #[cfg(feature = "dev-hooks")]
     let paths = dev_probe(paths);
+    // Only a copy on a removable disk keeps its own drive's folders without the letter.
+    let stick = mode.portable() && vibesync::portable::on_removable(&exe);
     let file = paths.config.join("prefs.json");
     let prefs = if mode.read_only() { vibesync::prefs::Store::memory_only(file) } else { vibesync::prefs::Store::new(file) };
     let ui = vibesync::window(prefs.clone())?;
@@ -186,6 +188,7 @@ fn main() -> Result<(), slint::PlatformError> {
         inspect: Arc::new(move |installed: &bool| vibesync::trust::inspect_from(started, &vibesync::trust::own_exe(), *installed)),
         fetch,
         release: vibesync::check::Release::this(),
+        stick,
         place: mode,
         also,
     };
