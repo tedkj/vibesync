@@ -396,6 +396,19 @@ pub struct Report {
     /// Why it did not start, as a reason (None: it started). The window shows `message`; a caller
     /// that acts on the reason (the command line) reads this, never the sentence.
     pub refused: Option<Refused>,
+    /// What stopped a sync that had started, when a side went away or the disk filled (the two
+    /// ways `outcome` is Failed after the start). A caller that acts on the reason reads this:
+    /// the folders may look different again by the time the report is read.
+    pub halted: Option<Halted>,
+}
+
+/// Why a started sync stopped with `Outcome::Failed` (`Report::halted`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Halted {
+    /// This side's folder went away during the sync.
+    Lost(Side),
+    /// The disk a file was going to filled.
+    Full,
 }
 
 /// Why a sync refused to start, nothing changed (`Report::refused`).
@@ -1668,6 +1681,11 @@ impl Exec<'_> {
             _ => parts.join(", "),
         };
         let tail = if failed > 0 { format!(" {} could not be synced.", if failed == 1 { "1 file".into() } else { files(failed) }) } else { String::new() };
+        rep.halted = match &self.stop {
+            Some(Stop::Lost(side)) => Some(Halted::Lost(*side)),
+            Some(Stop::Full(_)) => Some(Halted::Full),
+            Some(Stop::Cancelled) | None => None,
+        };
         (rep.outcome, rep.message) = match &self.stop {
             Some(Stop::Cancelled) => (Outcome::Cancelled, format!("Cancelled: {did}.{tail}")),
             Some(Stop::Lost(side)) => {

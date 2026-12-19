@@ -4411,7 +4411,9 @@ fn applied_result(p: &Pair, m: &Built, rep: &run::Report, out: &Outcomes, stoppe
         mark.error_state = f.state.map(str::to_string);
         return (J::Null, Some(f));
     }
-    let lost = rep.outcome == crate::pair::Outcome::Failed && [&p.left, &p.right].iter().any(|r| !crate::scan::is_dir(r));
+    // Which of the two it was is the engine's own word (`Report::halted`), never a second look at
+    // the folders: a share that dropped may be back by now, and a full disk's side may be gone.
+    let lost = matches!(rep.halted, Some(run::Halted::Lost(_)));
     let error = match (rep.outcome, stopped) {
         (crate::pair::Outcome::Ok, _) => None,
         (crate::pair::Outcome::Warnings, _) => Some(Failure::new("partial", "The sync ran and some rows were not done (result says which and why); plan again for the rest.")),
