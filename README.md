@@ -134,12 +134,13 @@ what is left (a two-way pair's next sync is then a first sync, which removes not
 `--compare content` downloads nothing, and a content plan is applied without reading the files
 again (its verdicts hold only while every file's size, time and id are the plan's). `--mode`
 previews another mode without saving it, and such a plan is never `ready` (`edit-pair --mode`
-saves one). The safety stop (more than 500 files, or a quarter of a side, removed or replaced, or a
-side emptied) is judged on the plan as first proposed, before `--set` and `--conflicts`; a plan it
-holds gets no `plan_id` unless you pass `--sync-anyway` (the window's "Sync anyway": look at the
-preview first, is it the right drive?), and then `apply` refuses if the plan made again holds at
-more than the numbers you passed. `--entries` raises the 2 000 000-entry bound a plan stops at (up
-to 20 000 000). A folder that is not there is an error with no rows (`side_missing`), always. A
+saves one). The safety stop (more than 500 files, or a quarter of a side that holds 20 files or
+more, removed or replaced, or a side emptied) is judged on the plan as first proposed, before
+`--set` and `--conflicts`; a plan it holds gets no `plan_id` unless you pass `--sync-anyway` (the
+window's "Sync anyway": look at the preview first, is it the right drive?), and then `apply`
+refuses if the plan made again holds at more than the numbers you passed. `--entries` raises the
+2 000 000-entry bound a plan stops at (up to 20 000 000). A folder that is not there is an error
+with no rows (`side_missing`), always. A
 folder that is empty although the last sync left files in it while the plan would remove files on
 the other side (an unplugged drive whose letter now leads to another stick) is an error with no
 rows too (`side_empty`), never read as everything having been deleted there, unless you pass
