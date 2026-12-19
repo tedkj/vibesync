@@ -921,7 +921,9 @@ impl App {
         }
         *self.work.borrow_mut() = Work::Idle;
         let id = self.selected.borrow().clone().unwrap_or_default();
-        if report.started || report.outcome != Outcome::Ok {
+        // A sync refused before it began changed nothing and wrote no record: the list keeps the
+        // pair's last sync (the toast and the line above the preview say why this one did not run).
+        if report.started {
             self.lasts.borrow_mut().insert(id.clone(), Last { when: self.now(), outcome: report.outcome, line: report.message.clone() });
             self.last_unread.borrow_mut().remove(&id);
         }
