@@ -256,8 +256,9 @@ them), trimmed where it says `...`:
 ```
 
 It never opens a window or a dialog, never asks for administrator rights, never changes the
-window's settings (your list of pairs only with `add-pair`, `edit-pair` and `remove-pair`, landed
-on the list as it is on disk, as the window's own save does). A VibeSync window that is open keeps
+window's settings (your list of pairs only with `add-pair`, `edit-pair` and `remove-pair`, and
+with `apply`, which only marks a one-way pair made on another PC as this PC's; each landed on the
+list as it is on disk, as the window's own save does). A VibeSync window that is open keeps
 its own copy of each pair: the next time you change a pair there, it writes its whole copy of that
 pair back, undoing a change made here or bringing back a pair removed here, so close or reopen the
 window first. It takes the window's per-pair lock only while its own `apply` syncs, never
