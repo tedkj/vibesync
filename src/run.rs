@@ -372,8 +372,9 @@ pub struct Request<'a> {
     /// A portable copy's drive: the state keeps a side on it as `?:\...` (`State::new`).
     pub drive: Option<char>,
     /// pairs.json, read again under the pair's lock: a pair whose folders are not the ones this
-    /// sync was asked for there, or that is not in it, was changed elsewhere and is refused. None:
-    /// not looked at (a list kept in memory only, or this pair's own change not saved yet).
+    /// sync was asked for there, or that is not in it, was changed elsewhere and is refused; a
+    /// list that is missing or cannot tell syncs as before. None: not looked at (a list kept in
+    /// memory only, or this pair's own change not saved yet).
     pub pairs: Option<&'a Path>,
 }
 
@@ -495,7 +496,8 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
     };
     // The pair as saved now, under its lock: a window that kept the old folders in memory while
     // the command line or another window pointed the pair elsewhere would sync the old folders and
-    // write their result under the pair. A list that cannot be read changes nothing here.
+    // write their result under the pair. A list that is missing or cannot be read, or that cannot
+    // tell (`saved_folders`), changes nothing here.
     if let Some(list) = req.pairs
         && let Ok(saved) = pair::saved_folders(list, &p.id, req.drive)
         && !saved.is_some_and(|(l, r)| fold(&l.to_string_lossy()) == fold(&p.left.to_string_lossy()) && fold(&r.to_string_lossy()) == fold(&p.right.to_string_lossy()))

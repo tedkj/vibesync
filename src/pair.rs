@@ -839,6 +839,14 @@ impl Pairs {
     /// pairs.json read, `tries` tries 100 ms apart while it is there but cannot be read. Moves
     /// nothing aside.
     fn read(&self, tries: u32) -> std::io::Result<OnDisk> {
+        Ok(match self.read_as_saved(tries)? {
+            OnDisk::List(v) => OnDisk::List(v.into_iter().map(|p| Self::tidy(p).resolved(self.drive)).collect()),
+            other => other,
+        })
+    }
+
+    /// As `read`, with each pair as the file has it: ids not mended or made, sides not resolved.
+    fn read_as_saved(&self, tries: u32) -> std::io::Result<OnDisk> {
         let mut left = tries.max(1);
         let bytes = loop {
             match std::fs::read(&self.path) {
@@ -859,7 +867,7 @@ impl Pairs {
         };
         self.unreadable.store(false, Ordering::SeqCst);
         Ok(match std::str::from_utf8(&bytes).ok().and_then(|t| serde_json::from_str::<Vec<Pair>>(t).ok()) {
-            Some(v) => OnDisk::List(v.into_iter().map(|p| Self::tidy(p).resolved(self.drive)).collect()),
+            Some(v) => OnDisk::List(v),
             None => OnDisk::Damaged,
         })
     }
@@ -1032,11 +1040,23 @@ impl Pairs {
 
 /// The folders pairs.json at `path` holds for the pair `id` right now, read as the window reads it
 /// (`drive`: a portable copy's drive), with nothing moved aside or written. Ok(None): the pair is
-/// not in the list, or there is no list. Err: the file is there but cannot be read or understood.
+/// not in the list. Err: cannot tell, because the file is missing, cannot be read or understood,
+/// or the pair is not found while the list holds a pair without a valid id of its own (an id is
+/// made for it at every read, so the window's copy of it is never found by its id).
 pub fn saved_folders(path: &Path, id: &str, drive: Option<char>) -> std::io::Result<Option<(PathBuf, PathBuf)>> {
-    match Pairs::portable(path.to_path_buf(), drive, true).read(5)? {
-        OnDisk::List(v) => Ok(v.into_iter().find(|p| p.id == id).map(|p| (p.left, p.right))),
-        OnDisk::Missing => Ok(None),
+    let store = Pairs::portable(path.to_path_buf(), drive, true);
+    match store.read_as_saved(5)? {
+        OnDisk::List(v) => {
+            let unsure = v.iter().any(|p| !valid_id(&p.id));
+            match v.into_iter().map(|p| Pairs::tidy(p).resolved(drive)).find(|p| p.id == id) {
+                Some(p) => Ok(Some((p.left, p.right))),
+                None if unsure => Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "a pair in the list has no id of its own")),
+                None => Ok(None),
+            }
+        }
+        // Gone (deleted while a window was open): the window writes it back at its next save, as
+        // 0.2.5 did, and syncs until then.
+        OnDisk::Missing => Err(std::io::Error::new(std::io::ErrorKind::NotFound, "there is no list of pairs")),
         OnDisk::Damaged => Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "the list of pairs could not be understood")),
     }
 }
