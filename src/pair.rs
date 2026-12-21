@@ -578,20 +578,45 @@ pub struct Last {
     pub when: i64,
     pub outcome: Outcome,
     pub line: String,
+    /// The two folders the sync was of, as the state keeps them (`kept_folder`); empty in a result
+    /// 0.2.5 wrote, which did not say.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub left: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub right: String,
 }
 
 impl Last {
-    /// Whether this result is a memory of the pair as it is now. One from a sync that started
-    /// before the pair's sync was forgotten on purpose (`Pair::forgotten`: its folders changed)
-    /// counts only when the pair's state on disk is of its current folders (`state_is_of_these`,
-    /// asked only then: `state_is_of`). Otherwise it is the old folders' result, on disk only
-    /// because taking it away waits for the change's save or failed, or written by a sync of the
-    /// old folders that ended after the edit, and counts as gone. A sync of the new folders saves
-    /// a state of them, so its result counts whatever the clocks of the PCs that edited and synced
-    /// said: the edit's second comes from one PC's clock, the sync's from another's.
-    pub fn is_of(&self, p: &Pair, state_is_of_these: impl FnOnce() -> bool) -> bool {
+    /// The result of a sync of `p`'s folders as they are now (`drive`: a portable copy's drive).
+    pub fn of(p: &Pair, drive: Option<char>, when: i64, outcome: Outcome, line: String) -> Last {
+        Last { when, outcome, line, left: kept_folder(&p.left, drive), right: kept_folder(&p.right, drive) }
+    }
+
+    /// Whether this result is a memory of the pair as it is now. One that names its folders counts
+    /// only when they are the pair's (`drive`: a portable copy's drive, as for `State::is_of`),
+    /// whatever the times say: a window that still had the old folders may have synced them after
+    /// the edit. Then, and for a result that does not name them (0.2.5's), one from a sync that
+    /// started before the pair's sync was forgotten on purpose (`Pair::forgotten`: its folders
+    /// changed) counts only when the pair's state on disk is of its current folders
+    /// (`state_is_of_these`, asked only then: `state_is_of`). Otherwise it is the old folders'
+    /// result, on disk only because taking it away waits for the change's save or failed, or
+    /// written by a sync of the old folders that ended after the edit, and counts as gone. A sync
+    /// of the new folders saves a state of them, so its result counts whatever the clocks of the
+    /// PCs that edited and synced said: the edit's second comes from one PC's clock, the sync's
+    /// from another's.
+    pub fn is_of(&self, p: &Pair, drive: Option<char>, state_is_of_these: impl FnOnce() -> bool) -> bool {
+        if !(self.left.is_empty() && self.right.is_empty()) && !(same_folder(&self.left, &p.left, drive) && same_folder(&self.right, &p.right, drive)) {
+            return false;
+        }
         p.forgotten == 0 || self.when >= p.forgotten || state_is_of_these()
     }
+}
+
+/// Whether `kept` (a folder as `kept_folder` keeps it) is `folder`, letter case aside, a `?:\...`
+/// on `drive` now: as the state compares its folders.
+fn same_folder(kept: &str, folder: &Path, drive: Option<char>) -> bool {
+    let at = crate::portable::resolve_root(kept, drive).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| kept.to_string());
+    fold(&at) == fold(&folder.to_string_lossy())
 }
 
 /// Whether the pair's state on disk (in its data folder `data`) is of its current folders, by its
@@ -797,6 +822,20 @@ impl Pairs {
         self.memory_only
     }
 
+    /// pairs.json's path.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The list as pairs.json has it right now, with nothing moved aside and no state of the store
+    /// changed: None when it is missing, damaged or cannot be read.
+    pub fn on_disk(&self) -> Option<Vec<Pair>> {
+        match Pairs::portable(self.path.clone(), self.drive, true).read(1) {
+            Ok(OnDisk::List(v)) => Some(v),
+            _ => None,
+        }
+    }
+
     /// pairs.json read, `tries` tries 100 ms apart while it is there but cannot be read. Moves
     /// nothing aside.
     fn read(&self, tries: u32) -> std::io::Result<OnDisk> {
@@ -988,5 +1027,16 @@ impl Pairs {
         }
         let kept: Vec<Pair> = pairs.iter().map(|p| p.kept(self.drive)).collect();
         crate::prefs::write_atomic(&self.path, &serde_json::to_vec_pretty(&kept).unwrap())
+    }
+}
+
+/// The folders pairs.json at `path` holds for the pair `id` right now, read as the window reads it
+/// (`drive`: a portable copy's drive), with nothing moved aside or written. Ok(None): the pair is
+/// not in the list, or there is no list. Err: the file is there but cannot be read or understood.
+pub fn saved_folders(path: &Path, id: &str, drive: Option<char>) -> std::io::Result<Option<(PathBuf, PathBuf)>> {
+    match Pairs::portable(path.to_path_buf(), drive, true).read(5)? {
+        OnDisk::List(v) => Ok(v.into_iter().find(|p| p.id == id).map(|p| (p.left, p.right))),
+        OnDisk::Missing => Ok(None),
+        OnDisk::Damaged => Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "the list of pairs could not be understood")),
     }
 }

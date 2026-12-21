@@ -265,11 +265,12 @@ pub fn compare(p: &Pair, data: &Path, place: &pair::Place, ctl: &Control) -> Res
 /// Whether the pair is known to have synced before, by any of its memories: its last-sync state
 /// (`state_says`), its last result (`last.json`), or this pair's marker on either side
 /// (the state or the pair's own folder may be gone, a marker zeroed by a killed
-/// sync). A new pair has none of them; a last result from before the pair's folders changed is no
-/// memory (`Last::is_of`). `keep_aside`: whether a damaged last result is kept aside (never by a
-/// copy that writes nothing). `drive`: a portable copy's drive (`State::is_of`).
+/// sync). A new pair has none of them; a last result of other folders, or from before the pair's
+/// folders changed, is no memory (`Last::is_of`). `keep_aside`: whether a damaged last result is
+/// kept aside (never by a copy that writes nothing). `drive`: a portable copy's drive
+/// (`State::is_of`).
 pub fn synced_before(p: &Pair, data: &Path, state_says: bool, keep_aside: bool, drive: Option<char>) -> bool {
-    state_says || matches!(pair::read_last_with(data, keep_aside), Ok(Some(l)) if l.is_of(p, || pair::state_is_of(p, data, drive))) || [Side::Left, Side::Right].iter().any(|&s| pair::marker_bytes(p.root(s), &p.id).is_some_and(|b| marker_remembers(p, s, &b)))
+    state_says || matches!(pair::read_last_with(data, keep_aside), Ok(Some(l)) if l.is_of(p, drive, || pair::state_is_of(p, data, drive))) || [Side::Left, Side::Right].iter().any(|&s| pair::marker_bytes(p.root(s), &p.id).is_some_and(|b| marker_remembers(p, s, &b)))
 }
 
 /// Whether this marker's bytes remember a sync of pair `p` on `side`: this pair's and
@@ -370,6 +371,10 @@ pub struct Request<'a> {
     pub anyway: Option<Hold>,
     /// A portable copy's drive: the state keeps a side on it as `?:\...` (`State::new`).
     pub drive: Option<char>,
+    /// pairs.json, read again under the pair's lock: a pair whose folders are not the ones this
+    /// sync was asked for there, or that is not in it, was changed elsewhere and is refused. None:
+    /// not looked at (a list kept in memory only, or this pair's own change not saved yet).
+    pub pairs: Option<&'a Path>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -423,6 +428,9 @@ pub enum Refused {
     Lock,
     /// The pair was synced by another VibeSync since this compare (the state's generation).
     SyncedSince,
+    /// The pair's folders were changed, or the pair removed, in pairs.json since this compare
+    /// (`Request::pairs`).
+    PairChanged,
     /// The last-sync state could not be read.
     StateUnreadable,
     /// A side is not the folder the compare matched against the state (its marker).
@@ -485,6 +493,16 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
             return rep;
         }
     };
+    // The pair as saved now, under its lock: a window that kept the old folders in memory while
+    // the command line or another window pointed the pair elsewhere would sync the old folders and
+    // write their result under the pair. A list that cannot be read changes nothing here.
+    if let Some(list) = req.pairs
+        && let Ok(saved) = pair::saved_folders(list, &p.id, req.drive)
+        && !saved.is_some_and(|(l, r)| fold(&l.to_string_lossy()) == fold(&p.left.to_string_lossy()) && fold(&r.to_string_lossy()) == fold(&p.right.to_string_lossy()))
+    {
+        refuse(&mut rep, "This pair was changed elsewhere since this compare (in VibeSync-cli or another VibeSync window). Compare again; nothing was changed.".into(), Refused::PairChanged);
+        return rep;
+    }
     let state_path = state::path(req.data);
     match state::gen_on_disk(&state_path) {
         Ok(g) if g == req.generation => {}
@@ -656,7 +674,7 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
             }
         }
     }
-    let _ = pair::save_last(req.data, &Last { when: req.now, outcome: rep.outcome, line: rep.message.clone() });
+    let _ = pair::save_last(req.data, &Last::of(p, req.drive, req.now, rep.outcome, rep.message.clone()));
     if !lost {
         ctl.set(|l| l.phase = Phase::Tidying);
         // Old versions pruned on both sides, also one way: a row the person chose (copy left,
@@ -673,7 +691,7 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
         }
         if !left.is_empty() {
             left_alone(&mut rep, &left);
-            let _ = pair::save_last(req.data, &Last { when: req.now, outcome: rep.outcome, line: rep.message.clone() });
+            let _ = pair::save_last(req.data, &Last::of(p, req.drive, req.now, rep.outcome, rep.message.clone()));
         }
     }
     rep

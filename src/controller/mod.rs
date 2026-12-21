@@ -714,7 +714,8 @@ impl App {
         match pair::read_last_with(&self.data_dir(id), !self.env.place.read_only()) {
             Ok(l) => {
                 self.last_unread.borrow_mut().remove(id);
-                if let Some(l) = l.filter(|l| self.pair(id).is_none_or(|p| l.is_of(&p, || pair::state_is_of(&p, &self.data_dir(id), self.place().drive)))) {
+                let drive = self.env.place.dir().and_then(crate::portable::drive_of);
+                if let Some(l) = l.filter(|l| self.pair(id).is_none_or(|p| l.is_of(&p, drive, || pair::state_is_of(&p, &self.data_dir(id), drive)))) {
                     self.lasts.borrow_mut().insert(id.to_string(), l);
                 }
             }
@@ -895,8 +896,14 @@ impl App {
         let data = self.data_dir(&p.id);
         let (zone, now, send) = (self.env.zone.clone(), self.now(), self.sender());
         let drive = self.place().drive;
+        // pairs.json is looked at again under the pair's lock (another window or the command line
+        // may have changed the pair since this window read it), unless this window keeps its list
+        // in memory only or has its own change of this pair not saved yet: then its pair is the
+        // one meant.
+        let own_change = self.store.pending().iter().any(|c| matches!(c, Change::Put(x) if x.id == p.id));
+        let pairs = (!self.store.is_memory_only() && !own_change).then(|| self.store.path().to_path_buf());
         std::thread::spawn(move || {
-            let req = run::Request { pair: &p, plan: &plan, data: &data, generation, zone: &*zone, now, anyway, drive };
+            let req = run::Request { pair: &p, plan: &plan, data: &data, generation, zone: &*zone, now, anyway, drive, pairs: pairs.as_deref() };
             let report = run::sync(&req, &ctl, &out);
             drop(plan);
             send(Msg::Synced { seq, report });
@@ -922,7 +929,7 @@ impl App {
         // A sync refused before it began changed nothing and wrote no record: the list keeps the
         // pair's last sync (the toast and the line above the preview say why this one did not run).
         if report.started {
-            self.lasts.borrow_mut().insert(id.clone(), Last { when: self.now(), outcome: report.outcome, line: report.message.clone() });
+            self.lasts.borrow_mut().insert(id.clone(), Last { when: self.now(), outcome: report.outcome, line: report.message.clone(), ..Last::default() });
             self.last_unread.borrow_mut().remove(&id);
         }
         // A one-way pair from another PC, synced here on the person's own press: it is this PC's
@@ -955,6 +962,17 @@ impl App {
             if let Some(s) = self.view.borrow_mut().shown.as_mut() {
                 s.stale = true;
             }
+        }
+        // Changed elsewhere: the list as the file has it now (the window otherwise reads it again
+        // only after a save of its own), so a compare again is of the pair as saved, and its last
+        // result is read again for it (the old folders' result in memory is not its).
+        if report.refused == Some(run::Refused::PairChanged)
+            && self.saves.borrow().running == 0
+            && let Some(list) = self.store.on_disk()
+        {
+            self.lasts.borrow_mut().remove(&id);
+            self.show_saved(list);
+            self.load_new_lasts();
         }
         self.refresh();
         if self.closing.get()

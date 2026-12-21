@@ -1413,7 +1413,7 @@ fn pairs_cmd(s: &Services, call: &Call) -> Outcome<J> {
             let dir = pair::pair_dir(&s.paths.local_data, &p.id);
             // A last result from before the pair's folders changed is none (`Last::is_of`).
             let (l, st) = match read_last(&dir, s) {
-                (Some(l), _) if !l.is_of(p, || state_is_of(p, &dir, s)) => (None, "none"),
+                (Some(l), _) if !l.is_of(p, s.drive(), || state_is_of(p, &dir, s)) => (None, "none"),
                 r => r,
             };
             (l, st, busy(&dir, s))
@@ -2565,7 +2565,7 @@ fn before(p: &Pair, mode: Mode, left: &SideAt, right: &SideAt, s: &Services, rec
             state = Some(st);
         }
     }
-    let remembered = synced_before || marker_memory || read_last(&data, s).0.is_some_and(|l| l.is_of(p, || of_these));
+    let remembered = synced_before || marker_memory || read_last(&data, s).0.is_some_and(|l| l.is_of(p, s.drive(), || of_these));
     Ok(Before { state, notes, markers, synced_before, generation, marker_gens, remembered })
 }
 
@@ -4265,7 +4265,10 @@ fn engine_sync(p: &Pair, m: &Built, holds: &[SideHold; 2], anyway: Option<HoldBo
     }
     let data = pair::pair_dir(&s.paths.local_data, &p.id);
     let now = (s.now_ms)().div_euclid(1000);
-    let req = run::Request { pair: p, plan: &m.plan, data: &data, generation: m.b.generation, zone: &*s.zone, now, anyway: anyway.map(|b| plan::Hold { left: b.left, right: b.right }), drive: s.drive() };
+    // pairs.json once more under the pair's lock: the pair may have been pointed elsewhere while
+    // this apply planned again.
+    let pairs = s.paths.config.join("pairs.json");
+    let req = run::Request { pair: p, plan: &m.plan, data: &data, generation: m.b.generation, zone: &*s.zone, now, anyway: anyway.map(|b| plan::Hold { left: b.left, right: b.right }), drive: s.drive(), pairs: Some(&pairs) };
     let finished = AtomicBool::new(false);
     let why: Mutex<Option<&'static str>> = Mutex::new(None);
     let rep = std::thread::scope(|sc| {
@@ -4353,6 +4356,7 @@ fn refusal_of(r: Option<run::Refused>) -> Failure {
         Some(R::Busy) => Failure::new("busy", "This pair is being synced in a VibeSync window or by another apply right now, so nothing was synced.").with_state("syncing"),
         Some(R::Lock) => Failure::new("io", "The pair's lock could not be taken, so nothing was synced.").with_state("lock_failed"),
         Some(R::SyncedSince) => Failure::new("changed", "The pair was synced from another VibeSync since this plan was checked, so nothing was synced; make a new plan.").with_state("synced_since"),
+        Some(R::PairChanged) => Failure::new("changed", "The pair's folders were changed, or the pair removed, while this apply ran, so nothing was synced; make a new plan.").with_state("pair_changed"),
         Some(R::StateUnreadable) => Failure::new("io", "The pair's last-sync state could not be read, so nothing was synced.").with_state("state_unreadable"),
         Some(R::NotCompared(side)) => Failure::new("changed", "A folder of the pair is not the one the plan matched to its state (another drive?), so nothing was synced; make a new plan.").with_state("not_as_compared").with_items(vec![J::from(side_word(side))]),
         Some(R::MarkerUnreadable(side)) => Failure::new("io", "A folder's VibeSync marker could not be read, so nothing was synced.").with_state("marker_unreadable").with_items(vec![J::from(side_word(side))]),
