@@ -500,9 +500,13 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
     // tell (`saved_folders`), changes nothing here.
     if let Some(list) = req.pairs
         && let Ok(saved) = pair::saved_folders(list, &p.id, req.drive)
-        && !saved.is_some_and(|(l, r)| fold(&l.to_string_lossy()) == fold(&p.left.to_string_lossy()) && fold(&r.to_string_lossy()) == fold(&p.right.to_string_lossy()))
+        && !saved.as_ref().is_some_and(|(l, r)| fold(&l.to_string_lossy()) == fold(&p.left.to_string_lossy()) && fold(&r.to_string_lossy()) == fold(&p.right.to_string_lossy()))
     {
-        refuse(&mut rep, "This pair was changed elsewhere since this compare (in VibeSync-cli or another VibeSync window). Compare again; nothing was changed.".into(), Refused::PairChanged);
+        let msg = match saved {
+            Some(_) => "This pair was changed in VibeSync-cli or another VibeSync window since this window read it, so nothing was synced. Compare again.",
+            None => "This pair was removed in VibeSync-cli or another VibeSync window since this window read it, so nothing was synced.",
+        };
+        refuse(&mut rep, msg.into(), Refused::PairChanged);
         return rep;
     }
     let state_path = state::path(req.data);
