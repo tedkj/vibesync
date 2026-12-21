@@ -10,6 +10,7 @@ mod form;
 mod table;
 
 use crate::check::{Dot, Fetched, Local, Release, Rows};
+use crate::exclude::fold;
 use crate::format::{self, bytes, count, files};
 use crate::pair::{self, Change, Flushed, Last, Outcome, Pair, Pairs};
 use crate::plan::{Compare, Mode, Side};
@@ -126,7 +127,8 @@ pub(crate) enum Pick {
 pub(crate) enum Work {
     Idle,
     Comparing { seq: u64, ctl: Arc<Control> },
-    Syncing { seq: u64, ctl: Arc<Control> },
+    /// `pair`: the pair as this sync runs it (its result is of these folders).
+    Syncing { seq: u64, ctl: Arc<Control>, pair: Box<Pair> },
 }
 
 /// A question waiting for its answer.
@@ -677,6 +679,15 @@ impl App {
             return;
         }
         let before = self.current();
+        // A pair gone, or whose folders changed (the command line or another window pointed it
+        // elsewhere), keeps no last result or read error from before: the changed ones are read
+        // again for their new folders (`load_last`), as a restart would.
+        let moved = |old: &Pair, new: &Pair| fold(&old.left.to_string_lossy()) != fold(&new.left.to_string_lossy()) || fold(&old.right.to_string_lossy()) != fold(&new.right.to_string_lossy()) || old.forgotten != new.forgotten;
+        let stale: Vec<String> = self.pairs.borrow().iter().filter(|old| shown.iter().find(|p| p.id == old.id).is_none_or(|p| moved(old, p))).map(|p| p.id.clone()).collect();
+        for id in &stale {
+            self.lasts.borrow_mut().remove(id);
+            self.last_unread.borrow_mut().remove(id);
+        }
         *self.pairs.borrow_mut() = shown;
         self.load_new_lasts();
         if self.current() != before && !self.syncing() {
@@ -893,7 +904,7 @@ impl App {
             ctl.before_step = Some(Box::new(move |rel: &str| h(rel)));
         }
         let ctl = Arc::new(ctl);
-        *self.work.borrow_mut() = Work::Syncing { seq, ctl: ctl.clone() };
+        *self.work.borrow_mut() = Work::Syncing { seq, ctl: ctl.clone(), pair: Box::new(p.clone()) };
         let data = self.data_dir(&p.id);
         let (zone, now, send) = (self.env.zone.clone(), self.now(), self.sender());
         let drive = self.place().drive;
@@ -921,17 +932,25 @@ impl App {
     }
 
     fn synced(&self, seq: u64, report: Report) {
-        let ours = matches!(*self.work.borrow(), Work::Syncing { seq: s, .. } if s == seq);
-        if !ours {
-            return;
-        }
+        let ran = match &*self.work.borrow() {
+            Work::Syncing { seq: s, pair, .. } if *s == seq => Some(pair.clone()),
+            _ => None,
+        };
+        let Some(ran) = ran else { return };
         *self.work.borrow_mut() = Work::Idle;
         let id = self.selected.borrow().clone().unwrap_or_default();
         // A sync refused before it began changed nothing and wrote no record: the list keeps the
         // pair's last sync (the toast and the line above the preview say why this one did not run).
+        // The result is of the folders this sync ran on: when the list read meanwhile points the
+        // pair elsewhere (another window changed it), it is not the pair's, as after a restart.
+        // This window's own sync of them just ended, so no time or state on disk needs asking.
         if report.started {
-            self.lasts.borrow_mut().insert(id.clone(), Last { when: self.now(), outcome: report.outcome, line: report.message.clone(), ..Last::default() });
-            self.last_unread.borrow_mut().remove(&id);
+            let drive = self.env.place.dir().and_then(crate::portable::drive_of);
+            let last = Last::of(&ran, drive, self.now(), report.outcome, report.message.clone());
+            if self.pair(&id).is_some_and(|p| last.is_of(&p, drive, || true)) {
+                self.lasts.borrow_mut().insert(id.clone(), last);
+                self.last_unread.borrow_mut().remove(&id);
+            }
         }
         // A one-way pair from another PC, synced here on the person's own press: it is this PC's
         // from now on.
