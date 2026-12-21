@@ -412,7 +412,7 @@ const STOP: Cmd = Cmd {
 };
 
 const RUNS: Cmd = Cmd {
-    result: "summary; runs [ { id, file, command (apply or plan), state, stale, plan (apply) or pair (plan), summary } ]; runs_total; more; skipped (files that are not VibeSync run files).",
+    result: "summary; runs [ { id, file, command (apply or plan), state, stale, plan (apply) or pair (plan), summary } ]; runs_total; cut (true when the runs folder held more entries than one listing reads: runs_total is then only the runs among those read, at least that many); more; skipped (files that are not VibeSync run files).",
     ..core::RUNS
 };
 
@@ -5785,5 +5785,30 @@ fn runs_cmd(limit: usize, s: &Services) -> Result<J, Failure> {
         o.set("summary", r.summary());
         Some(o)
     })?;
-    Ok(core::runs_result(&APP, listing.total, listing.skipped, going, listing.more, listing.rows))
+    Ok(runs_result(listing, going))
+}
+
+/// `runs`' result from the listing, the family's words for an ordinary one. A listing that was
+/// `cut` (the runs folder held more entries than one listing reads) saw only some of the runs:
+/// its count is at least that many, and the runs it did not read may be newer, so the summary
+/// claims neither "no runs" nor "the newest" nor an exact count.
+fn runs_result(listing: cli_runs::Listing<J>, going: usize) -> J {
+    let (seen, skipped, listed, cut) = (listing.total, listing.skipped, listing.rows.len(), listing.cut);
+    let runs = seen.saturating_sub(skipped);
+    let summary = if !cut {
+        core::runs_summary(&APP, seen, skipped, listed, going)
+    } else {
+        let skipped_text = match skipped {
+            0 => String::new(),
+            1 => format!(", 1 file skipped (not a {} run file)", APP.title),
+            k => format!(", {k} files skipped (not {} run files)", APP.title),
+        };
+        const CUT: &str = "the runs folder holds more entries than one listing reads";
+        match (runs, listed, skipped) {
+            (0, _, 0) => "The runs folder holds more entries than one listing reads, and none of those read is a run.".to_string(),
+            (_, 0, _) => format!("No runs listed{skipped_text}; {CUT}."),
+            (n, l, _) => format!("At least {n} run{}; {CUT}, so the {l} listed may not be the newest, {going} of them going on{skipped_text}.", if n == 1 { "" } else { "s" }),
+        }
+    };
+    J::result(summary, vec![("runs", J::Arr(listing.rows)), ("runs_total", J::from(runs)), ("cut", J::from(cut)), ("more", J::from(listing.more)), ("skipped", J::from(skipped))])
 }
