@@ -303,8 +303,9 @@ impl App {
         ui.set_portable_tip(SharedString::from(match &app.env.place {
             crate::portable::Mode::Portable { .. } => format!("Settings and pairs are kept in {data}. {PORTABLE_TRACE}"),
             // A link at one of the data folder's names is said as the reason: the folder itself may
-            // be writable.
-            crate::portable::Mode::ReadOnly { link: Some(link), .. } => format!("{} is a link, so VibeSync cannot use it: settings and pairs are kept until VibeSync closes, and pairs can't be synced from here. {PORTABLE_TRACE}", crate::format::shown(&link.to_string_lossy())),
+            // be writable. VibeSync still reads the pairs it finds through the link; it only writes
+            // nothing there.
+            crate::portable::Mode::ReadOnly { link: Some(link), .. } => format!("{} is a link, so VibeSync writes nothing there: changes are kept until VibeSync closes, and pairs can't be synced from here. {PORTABLE_TRACE}", crate::format::shown(&link.to_string_lossy())),
             crate::portable::Mode::ReadOnly { link: None, .. } => format!("{data} cannot be written: settings and pairs are kept until VibeSync closes, and pairs can't be synced from here. {PORTABLE_TRACE}"),
             crate::portable::Mode::Installed => String::new(),
         }));
