@@ -124,7 +124,6 @@ pub fn list_with_ids(dir: &Path) -> std::io::Result<Vec<Item>> {
 pub fn list_handle(f: &std::fs::File, dir: Option<&Path>) -> std::io::Result<Vec<Item>> {
     use std::os::windows::io::AsRawHandle;
     let h = f.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE;
-    use windows_sys::Win32::Foundation::ERROR_NO_MORE_FILES;
     use windows_sys::Win32::Storage::FileSystem::{FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo, GetFileInformationByHandleEx};
     // u64s: the records inside are 8-byte aligned.
     let mut buf = vec![0u64; 64 * 1024 / 8];
@@ -134,7 +133,7 @@ pub fn list_handle(f: &std::fs::File, dir: Option<&Path>) -> std::io::Result<Vec
         let ok = unsafe { GetFileInformationByHandleEx(h, class, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32) };
         if ok == 0 {
             let e = std::io::Error::last_os_error();
-            if e.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
+            if end_of_listing(e.raw_os_error(), class == FileIdBothDirectoryRestartInfo) {
                 break;
             }
             return Err(e);
@@ -143,6 +142,13 @@ pub fn list_handle(f: &std::fs::File, dir: Option<&Path>) -> std::io::Result<Vec
         records(&buf, dir, &mut out)?;
     }
     Ok(out)
+}
+
+/// Whether a failed query of a folder is the end of its listing: no more entries
+/// (ERROR_NO_MORE_FILES), or none at all on the first query (ERROR_FILE_NOT_FOUND). The root of a
+/// FAT or exFAT drive has no `.` and `..`, so an empty one answers its first query that way.
+fn end_of_listing(e: Option<i32>, first: bool) -> bool {
+    e == Some(18) || (first && e == Some(2))
 }
 
 /// One buffer of FileIdBothDirectoryInfo records into `out`. Every record's header and name are
