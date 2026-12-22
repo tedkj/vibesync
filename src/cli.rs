@@ -4530,7 +4530,8 @@ fn began_now(m: &Mark, s: &Services) -> (&'static str, Option<bool>) {
                 if mk.generation == 0 && m.marker_gens_before[k] != Some(0) {
                     return ("yes", Some(false));
                 }
-                all_as_before &= Some(mk.generation) == m.marker_gens_before[k];
+                // Zero before (an earlier sync was killed too) and zero now says nothing either way.
+                all_as_before &= mk.generation != 0 && Some(mk.generation) == m.marker_gens_before[k];
             }
             Ok(Marker::Missing) => all_as_before &= m.marker_gens_before[k].is_none(),
             _ => all_as_before = false,
