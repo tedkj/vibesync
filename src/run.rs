@@ -711,7 +711,7 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
 fn hold_data(data: &Path) -> Result<Option<crate::cli_guard::OwnFolder>, String> {
     use crate::cli_guard::own_folder;
     let link = |at: &Path| format!("A link is at or in this pair's own folder, where its state is written ({}), so nothing was changed.", at.display());
-    let is_link = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink() || std::os::windows::fs::MetadataExt::file_attributes(&m) & 0x400 != 0);
+    let is_link = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
     if is_link(data) {
         return Err(link(data));
     }
