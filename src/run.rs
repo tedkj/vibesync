@@ -512,6 +512,9 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
     let state_path = state::path(req.data);
     match state::gen_on_disk(&state_path) {
         Ok(g) if g == req.generation => {}
+        // The state the compare read was of the pair's old folders (so the plan did not use it) and
+        // went with this pair's own edit, whose save landed after the compare: nobody synced since.
+        Ok(0) if req.generation == p.forgotten_gen && !req.plan.stateful => {}
         Ok(_) => {
             refuse(&mut rep, "This pair was synced from another VibeSync window since this compare. Compare again; nothing was changed.".into(), Refused::SyncedSince);
             return rep;
