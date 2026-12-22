@@ -1312,9 +1312,12 @@ impl Exec<'_> {
                                 if first.is_empty() {
                                     first = why.clone();
                                 }
-                                self.rep.failures.push((path.clone(), why));
+                                // A full disk: `failed` lists the file itself.
+                                if !is_disk_full(&e) {
+                                    self.rep.failures.push((path.clone(), why));
+                                }
                                 if !long(self.root(Side::Left)).is_dir() || !long(self.root(Side::Right)).is_dir() || is_disk_full(&e) {
-                                    self.failed(i, &path, &e, "");
+                                    self.failed(i, &path, &e, what);
                                     return None;
                                 }
                             }
