@@ -271,7 +271,7 @@ const VERSIONS: Cmd = Cmd {
         MAX_OPT,
     ],
     examples: &["versions Photos", "versions Photos --find budget.xlsx", "versions 3fa0b6c2d4e1 --limit 20 --out versions.json"],
-    result: "summary (counts and sizes only, never a file name), pair { id, name }, sides { left { path (as saved), store (store_values: ok, none when there is no old version yet, or why that side was not read) }, right { the same } }, versions [ { side (side_values), stamp (the folder's name, the sync's local start), started (that moment, RFC 3339), folder (its full path), files, bytes, online_only (files of them kept only in the cloud), links (links inside, never followed) } ] (newest first), versions_total, more, and with --find files [ { side, stamp, path (as it was in the side; lossy true beside it when a name is not valid Unicode), size, modified, online_only } ], files_total. A side that is not there is only said (store), the other one is still read. Past --max, 2 000 000 entries or 256 folder levels: error partial (state time_limit, too_many or too_deep), with what was read so far.",
+    result: "summary (counts and sizes only, never a file name), pair { id, name }, sides { left { path (as saved), store (store_values: ok, none when there is no old version yet, unreadable when its old versions, or some of them, could not be read (what was read is listed), or why that side was not read) }, right { the same } }, versions [ { side (side_values), stamp (the folder's name, the sync's local start), started (that moment, RFC 3339), folder (its full path), files, bytes, online_only (files of them kept only in the cloud), links (links inside, never followed) } ] (newest first), versions_total, more, and with --find files [ { side, stamp, path (as it was in the side; lossy true beside it when a name is not valid Unicode), size, modified, online_only } ], files_total. A side that is not there is only said (store), the other one is still read. Past --max, 2 000 000 entries or 256 folder levels: error partial (state time_limit, too_many or too_deep), with what was read so far.",
     values: &[("store", STORE_VALUES), ("side", SIDE_VALUES)],
     ..Cmd::EMPTY
 };
@@ -3146,7 +3146,8 @@ fn versions_cmd(q: &VersionsLine, s: &Services, call: &Call) -> Outcome<J> {
 /// One side's old versions of the pair `id`: its `.vibesync\versions` opened read-only (a link
 /// there is refused, never followed; nothing held back), each `<stamp>` folder whose `.owner` tag
 /// names the pair walked the same way (`held::look_in`; links inside counted, never followed;
-/// files kept online only counted, never opened). The store's word.
+/// files kept online only counted, never opened). The store's word: `unreadable` also when only some
+/// of it could not be read (what is gone meanwhile is not that).
 fn versions_side(at: &SideAt, id: &str, q: &VersionsLine, bounds: &Bounds, kept: &mut Vec<Kept>, found: &mut Vec<(Side, String, Item, String)>) -> &'static str {
     let base = format!("{}\\versions", plan::STORE_DIR);
     let v = match crate::held::look_in(at.checked.as_path(), &base) {
@@ -3158,6 +3159,8 @@ fn versions_side(at: &SideAt, id: &str, q: &VersionsLine, bounds: &Bounds, kept:
     };
     let Ok(list) = v.list() else { return "unreadable" };
     let _ = bounds.count(list.len());
+    let gone = |e: &std::io::Error| matches!(e.raw_os_error(), Some(2 | 3));
+    let mut unread = false;
     for e in list {
         if bounds.cut().is_some() {
             break;
@@ -3165,9 +3168,14 @@ fn versions_side(at: &SideAt, id: &str, q: &VersionsLine, bounds: &Bounds, kept:
         if e.kind != Kind::Dir || crate::time::parse_run_id(&e.name).is_none() {
             continue;
         }
-        let ours = v.read_small(&format!("{}.owner", e.name), pair::SMALL_MAX).is_ok_and(|(t, _)| String::from_utf8_lossy(&t).trim() == id);
-        if !ours {
-            continue;
+        match v.read_small(&format!("{}.owner", e.name), pair::SMALL_MAX) {
+            Ok((t, _)) if String::from_utf8_lossy(&t).trim() == id => {}
+            Ok(_) => continue,
+            // A tag larger than ours (InvalidData) was read enough: nobody's of this pair.
+            Err(e) => {
+                unread |= !gone(&e) && e.kind() != std::io::ErrorKind::InvalidData;
+                continue;
+            }
         }
         let mut k = Kept { side: at.side, stamp: e.name.clone(), folder: at.checked.shown().join(&base).join(&e.name), files: 0, bytes: 0, online: 0, links: 0 };
         let mut stack = vec![String::new()];
@@ -3176,7 +3184,13 @@ fn versions_side(at: &SideAt, id: &str, q: &VersionsLine, bounds: &Bounds, kept:
                 break;
             }
             let full = if rel.is_empty() { format!("{base}\\{}", e.name) } else { format!("{base}\\{}\\{rel}", e.name) };
-            let Ok(items) = crate::held::look_in(at.checked.as_path(), &full).and_then(|h| h.list()) else { continue };
+            let items = match crate::held::look_in(at.checked.as_path(), &full).and_then(|h| h.list()) {
+                Ok(v) => v,
+                Err(e) => {
+                    unread |= !gone(&e);
+                    continue;
+                }
+            };
             if bounds.count(items.len()).is_err() {
                 break;
             }
@@ -3200,7 +3214,7 @@ fn versions_side(at: &SideAt, id: &str, q: &VersionsLine, bounds: &Bounds, kept:
         }
         kept.push(k);
     }
-    "ok"
+    if unread { "unreadable" } else { "ok" }
 }
 
 // ---------- plans: saved under an id, bound row for row ----------
