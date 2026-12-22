@@ -159,7 +159,7 @@ them), trimmed where it says `...`:
 > VibeSync-cli.exe plan Work
 {
   "app": "vibesync",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "contract": 2,
   "elevated": false,
   "command": "plan",
@@ -279,7 +279,7 @@ Developer Ted Kenneth Johansen" (right-click the file, Properties, Digital Signa
 `SHA256SUMS.txt` on the release page:
 
 ```powershell
-Get-FileHash .\VibeSync_0.2.5_x64-setup.exe
+Get-FileHash .\VibeSync_0.3.0_x64-setup.exe
 ```
 
 Builds are not reproducible yet. The hash and the signature show that your download is the
