@@ -371,7 +371,7 @@ pub struct Request<'a> {
     pub anyway: Option<Hold>,
     /// A portable copy's drive: the state keeps a side on it as `?:\...` (`State::new`).
     pub drive: Option<char>,
-    /// pairs.json, read again under the pair's lock: a pair whose folders are not the ones this
+    /// pairs.json, read again under the pair's lock: a pair whose folders or sync settings differ from what this
     /// sync was asked for there, or that is not in it, was changed elsewhere and is refused; a
     /// list that is missing or cannot tell syncs as before. None: not looked at (a list kept in
     /// memory only, or this pair's own change not saved yet).
@@ -429,7 +429,7 @@ pub enum Refused {
     Lock,
     /// The pair was synced by another VibeSync since this compare (the state's generation).
     SyncedSince,
-    /// The pair's folders were changed, or the pair removed, in pairs.json since this compare
+    /// The pair's folders or sync settings were changed, or the pair removed, in pairs.json since this compare
     /// (`Request::pairs`).
     PairChanged,
     /// The last-sync state could not be read.
@@ -494,13 +494,13 @@ pub fn sync(req: &Request, ctl: &Control, out: &Outcomes) -> Report {
             return rep;
         }
     };
-    // The pair as saved now, under its lock: a window that kept the old folders in memory while
-    // the command line or another window pointed the pair elsewhere would sync the old folders and
-    // write their result under the pair. A list that is missing or cannot be read, or that cannot
-    // tell (`saved_folders`), changes nothing here.
+    // A change while planning need not change a row: the old retention could still prune
+    // versions the person just chose to keep. A list that cannot tell still syncs as before.
     if let Some(list) = req.pairs
-        && let Ok(saved) = pair::saved_folders(list, &p.id, req.drive)
-        && !saved.as_ref().is_some_and(|(l, r)| fold(&l.to_string_lossy()) == fold(&p.left.to_string_lossy()) && fold(&r.to_string_lossy()) == fold(&p.right.to_string_lossy()))
+        && let Ok(saved) = pair::saved_pair(list, &p.id, req.drive)
+        && !saved.as_ref().is_some_and(|now| {
+            now.same_sync_settings(p) && fold(&now.left.to_string_lossy()) == fold(&p.left.to_string_lossy()) && fold(&now.right.to_string_lossy()) == fold(&p.right.to_string_lossy())
+        })
     {
         let msg = match saved {
             Some(_) => "This pair was changed in VibeSync-cli or another VibeSync window since this window read it, so nothing was synced. Compare again.",

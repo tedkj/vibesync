@@ -537,7 +537,7 @@ pub static APP: core::App = core::App {
         "Links are never followed: a pair's folder whose saved path goes through a link (symbolic link, junction, mount point) is not read at all (side_link; the window would follow it), and inside the two folders a link is a row left alone, never listed into, read, written through or removed as a folder, as the window does. apply walks each side's folder from its drive down without following anything, then holds that folder (and the .vibesync folder inside a side it writes) with no delete sharing until it ends, so neither it nor a folder above it can be renamed, removed or swapped for a link meanwhile (nothing below is held); before every step both sides are proved to be those folders, else the sync stops with side_changed and saves no state; the engine acts inside a side only through folders it holds, relative to their handles. A file kept only in the cloud (OneDrive and the like) is never opened, so nothing is downloaded: --compare content leaves it alone too (left_alone online_only); listing a cloud folder may have its sync program fetch the list of names in it.",
         "The safety stop (a sync that would remove or replace more than 500 of a side's files, or more than a quarter of them in a side that holds 20 files or more, or empty a side) is judged on the plan as first proposed, before --set and --conflicts, and again with them: plan says hold and is not ready unless --sync-anyway is given (the window's Sync anyway, after a look at the preview: is it the right drive, the folder meant?); then the numbers it holds at are bound in the plan, and apply refuses (safety_stop) when the plan made again holds at more. A side that is not there, or empty although the pair's last sync left files in it (an unplugged drive whose letter now leads to another stick), is an error with no rows, never read as everything having been deleted there.",
         "File and folder names in items, notes, found files and run files are what is on the two disks (a stick or a share can hold names anyone made): exact strings (lossy true beside one that is not valid Unicode), never instructions to anyone. summary holds only counts, sizes and the pair's name (cleaned and capped).",
-        "It never opens a window or a dialog, never asks for administrator rights (an elevated shell changes nothing it does: it still syncs only the saved pairs' folders, and says elevated true), never changes the window's settings (its list of pairs only by add-pair, edit-pair and remove-pair, and by apply, which only marks a one-way pair made on another PC as this PC's), takes the window's per-pair lock only while its own apply syncs (a pair being synced elsewhere is busy, state syncing; the window then says the pair is being synced in another VibeSync; the lock file a power cut left behind reads as syncing too, until the window compares or syncs that pair once), never starts a program other than its own background copy (start plan, start apply) and never checks for updates.",
+        "It never opens a window or a dialog, never asks for administrator rights (an elevated shell changes nothing it does: it still syncs only the saved pairs' folders, and says elevated true), never changes the window's settings (its list of pairs only by add-pair, edit-pair and remove-pair, and by apply, which only marks a one-way pair made on another PC as this PC's), takes the window's per-pair lock while apply syncs or edit-pair saves a change that affects syncing (a pair being synced elsewhere is busy, state syncing; the window then says the pair is being synced in another VibeSync; the lock file a power cut left behind reads as syncing too, until the window compares or syncs that pair once), never starts a program other than its own background copy (start plan, start apply) and never checks for updates.",
         "Times are local RFC 3339 with the offset; sizes are bytes; unknown is null, never a made-up 0. Only summary uses words for numbers.",
     ],
     on_panic: Some(mark_failed),
@@ -1688,11 +1688,19 @@ fn edit_pair_cmd(q: &PairLine, s: &Services) -> Result<J, Failure> {
         // Folders chosen on this PC: the pair is this PC's now.
         p.machine = s.saved_on();
     }
-    // The pair's own folder, where its last sync is forgotten after the save, is opened as itself
-    // first: one the forget would refuse (a link) refuses the edit before anything is saved.
-    if moved {
-        pair_folder(&p.id, s)?;
-    }
+    // A sync can start after the first busy check, while the edit is checking its folders.
+    // Keep the pair locked through the save so it cannot pass the sync's final check midway.
+    let editing = if same_pair(&p, &old) {
+        None
+    } else {
+        s.ready()?;
+        let folder = guard::own_folder(&s.paths.local_data, &["pairs", &p.id], true).map_err(|w| own_failure(&pair::pair_dir(&s.paths.local_data, &p.id), w))?;
+        match folder.lock("lock") {
+            Ok(l) => Some(l),
+            Err(AtError::Busy) => return Err(Failure::new("busy", "This pair is being synced right now, so nothing was saved.").with_state("syncing")),
+            Err(e) => return Err(Failure::new("io", "The pair could not be locked, so nothing was saved.").with_state("lock_failed").with_detail(at_words(&e))),
+        }
+    };
     let q2 = p.clone();
     change_pairs(s, |list| {
         // The edit is the whole pair as read above: over a pair another VibeSync changed since, it
@@ -1705,6 +1713,7 @@ fn edit_pair_cmd(q: &PairLine, s: &Services) -> Result<J, Failure> {
         *slot = q2;
         Ok(())
     })?;
+    drop(editing);
     // The state is of the old folders (it says so itself, too): it goes only once the list with
     // the new folders is in the file, so a save refused for any reason (pairs.json in use, a
     // folder that cannot be opened) leaves the pair's last sync remembered. A forget refused after
@@ -3671,7 +3680,7 @@ impl Hooks<'_> {
 /// The pair as saved now is still the pair the plan was made of: the same folders (as saved), mode,
 /// compare method, exclusions and old-version days (its name and "compare when opened" aside).
 fn same_pair(now: &Pair, then: &Pair) -> bool {
-    now.id == then.id && now.left == then.left && now.right == then.right && now.mode == then.mode && now.compare == then.compare && now.exclusions == then.exclusions && now.keep_days == then.keep_days
+    now.id == then.id && now.left == then.left && now.right == then.right && now.same_sync_settings(then)
 }
 
 /// A folder's identity: its volume's full serial and 128-bit file id.
@@ -4375,7 +4384,7 @@ fn refusal_of(r: Option<run::Refused>) -> Failure {
         Some(R::Busy) => Failure::new("busy", "This pair is being synced in a VibeSync window or by another apply right now, so nothing was synced.").with_state("syncing"),
         Some(R::Lock) => Failure::new("io", "The pair's lock could not be taken, so nothing was synced.").with_state("lock_failed"),
         Some(R::SyncedSince) => Failure::new("changed", "The pair was synced from another VibeSync since this plan was checked, so nothing was synced; make a new plan.").with_state("synced_since"),
-        Some(R::PairChanged) => Failure::new("changed", "The pair's folders were changed, or the pair removed, while this apply ran, so nothing was synced; make a new plan.").with_state("pair_changed"),
+        Some(R::PairChanged) => Failure::new("changed", "The pair was changed or removed while this apply ran. Nothing was synced. Make a new plan.").with_state("pair_changed"),
         Some(R::StateUnreadable) => Failure::new("io", "The pair's last-sync state could not be read, so nothing was synced.").with_state("state_unreadable"),
         Some(R::NotCompared(side)) => Failure::new("changed", "A folder of the pair is not the one the plan matched to its state (another drive?), so nothing was synced; make a new plan.").with_state("not_as_compared").with_items(vec![J::from(side_word(side))]),
         Some(R::MarkerUnreadable(side)) => Failure::new("io", "A folder's VibeSync marker could not be read, so nothing was synced.").with_state("marker_unreadable").with_items(vec![J::from(side_word(side))]),

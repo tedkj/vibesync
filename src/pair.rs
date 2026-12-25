@@ -69,6 +69,11 @@ impl Pair {
         }
     }
 
+    /// The sync settings bound to a plan, apart from the folders (the window ignores their case).
+    pub(crate) fn same_sync_settings(&self, other: &Pair) -> bool {
+        self.mode == other.mode && self.compare == other.compare && self.exclusions == other.exclusions && self.keep_days == other.keep_days
+    }
+
     /// The pair as pairs.json keeps it: a side on a portable copy's own drive (`drive`) as
     /// `?:\...`, so it follows the stick to another letter; every other side as typed.
     pub fn kept(&self, drive: Option<char>) -> Pair {
@@ -1044,12 +1049,17 @@ impl Pairs {
 /// or the pair is not found while the list holds a pair without a valid id of its own (an id is
 /// made for it at every read, so the window's copy of it is never found by its id).
 pub fn saved_folders(path: &Path, id: &str, drive: Option<char>) -> std::io::Result<Option<(PathBuf, PathBuf)>> {
+    saved_pair(path, id, drive).map(|p| p.map(|p| (p.left, p.right)))
+}
+
+/// As `saved_folders`, with the settings from the same read of pairs.json.
+pub(crate) fn saved_pair(path: &Path, id: &str, drive: Option<char>) -> std::io::Result<Option<Pair>> {
     let store = Pairs::portable(path.to_path_buf(), drive, true);
     match store.read_as_saved(5)? {
         OnDisk::List(v) => {
             let unsure = v.iter().any(|p| !valid_id(&p.id));
             match v.into_iter().map(|p| Pairs::tidy(p).resolved(drive)).find(|p| p.id == id) {
-                Some(p) => Ok(Some((p.left, p.right))),
+                Some(p) => Ok(Some(p)),
                 None if unsure => Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "a pair in the list has no id of its own")),
                 None => Ok(None),
             }

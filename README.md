@@ -259,7 +259,8 @@ with `apply`, which only marks a one-way pair made on another PC as this PC's; e
 list as it is on disk, as the window's own save does). A VibeSync window that is open keeps
 its own copy of each pair: the next time you change a pair there, it writes its whole copy of that
 pair back, undoing a change made here or bringing back a pair removed here, so close or reopen the
-window first. It takes the window's per-pair lock only while its own `apply` syncs, never
+window first. It takes the window's per-pair lock while `apply` syncs or `edit-pair` saves a
+change that affects syncing. It never
 starts a program other than its own background copy (`start plan`, `start apply`) and never checks
 for updates. `VibeSync.exe` itself is unchanged.
 
