@@ -1353,7 +1353,10 @@ impl Exec<'_> {
             }
         }
         if row.ent(to).is_some_and(|e| e.kind == Kind::Dir) && self.holds_store(to, rel) {
-            return self.mark(i, Done::Left, Some("it holds another pair's VibeSync folder; kept".into()));
+            // Keeping the folder prevents a planned copy, even if every other row succeeded.
+            let why = "Could not replace this folder because it holds another pair's VibeSync folder.";
+            self.rep.failures.push((rel.to_string(), why.into()));
+            return self.mark(i, Done::Failed, Some(why.into()));
         }
         let aside = match self.aside(to, rel) {
             Ok(p) => p,
