@@ -390,9 +390,8 @@ fn same_meta(e: &Item, m: &Meta) -> bool {
 
 /// Never compared, copied or removed, whatever the exclusions say: our own folder, a drive's
 /// recycle bin and system folder.
-fn is_ours_or_systems(name: &str) -> bool {
-    let f = fold(name);
-    f == ".VIBESYNC" || f == "$RECYCLE.BIN" || f == "SYSTEM VOLUME INFORMATION"
+fn is_ours_or_systems(key: &str) -> bool {
+    matches!(key, ".VIBESYNC" | "$RECYCLE.BIN" | "SYSTEM VOLUME INFORMATION")
 }
 
 /// One of our temp names (`<name>.<6 hex>.vstmp`)? Bytes only (all ASCII at the end): a name is
@@ -623,18 +622,17 @@ struct Frame {
 fn entries(items: Vec<Item>, rel: &str, side: Side, opt: &Options, temps: &mut Vec<(Side, String)>, twins: &mut HashSet<String>) -> HashMap<String, Item> {
     let mut out: HashMap<String, Item> = HashMap::with_capacity(items.len());
     for it in items {
-        if is_ours_or_systems(&it.name) {
-            continue;
-        }
-        let path = join(rel, &it.name);
-        if it.kind == Kind::File && is_temp(&it.name) {
-            temps.push((side, path));
-            continue;
-        }
-        if opt.exclusions.excludes(&path, &it.name) {
-            continue;
-        }
         let key = fold(&it.name);
+        if is_ours_or_systems(&key) {
+            continue;
+        }
+        if it.kind == Kind::File && is_temp(&it.name) {
+            temps.push((side, join(rel, &it.name)));
+            continue;
+        }
+        if opt.exclusions.excludes_by(|| key.as_str(), || fold(&join(rel, &it.name))) {
+            continue;
+        }
         if out.contains_key(&key) {
             twins.insert(key);
             continue;
@@ -654,7 +652,7 @@ fn count_tree(t: &dyn Tree, rel: &str, opt: &Options) -> ((u64, u64), u64) {
         let Ok(items) = t.list(&dir) else { continue };
         for it in items {
             let path = join(&dir, &it.name);
-            if is_ours_or_systems(&it.name) || opt.exclusions.excludes(&path, &it.name) {
+            if is_ours_or_systems(&fold(&it.name)) || opt.exclusions.excludes(&path, &it.name) {
                 continue;
             }
             match it.kind {

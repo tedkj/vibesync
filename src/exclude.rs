@@ -76,14 +76,20 @@ impl Exclusions {
 
     /// Is the entry `name`, at `rel` (its path from the source folder, `a\b\name`), left out?
     pub fn excludes(&self, rel: &str, name: &str) -> bool {
+        self.excludes_by(|| fold(name), || fold(rel))
+    }
+
+    /// The planner already has the folded name. Ask for the folded path only when a
+    /// path pattern still needs checking, so name-only rules need no joined path.
+    pub(crate) fn excludes_by<N: AsRef<str>>(&self, name_key: impl FnOnce() -> N, path_key: impl FnOnce() -> String) -> bool {
         if !self.names.is_empty() {
-            let n: Vec<char> = fold(name).chars().collect();
+            let n: Vec<char> = name_key().as_ref().chars().collect();
             if self.names.iter().any(|p| wild(p, &n)) {
                 return true;
             }
         }
         if !self.paths.is_empty() {
-            let r: Vec<char> = fold(rel).chars().collect();
+            let r: Vec<char> = path_key().chars().collect();
             if self.paths.iter().any(|p| wild(p, &r)) {
                 return true;
             }
