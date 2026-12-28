@@ -6,10 +6,10 @@ happens.
 Pick a left and a right folder (on this PC, a USB stick or a network share) and press Compare.
 VibeSync shows every change a sync would make, with arrows, and you can change any of them before
 you press Sync. **Two-way** sends changes on either side to the other, **Mirror** makes the right
-folder a copy of the left, and **Update** copies new and changed files from left to right and
+folder a copy of the left, and **Update** copies new and newer files from left to right and
 removes nothing. Nothing is deleted by surprise: a file a sync replaces or removes is kept as an
-old version, a sync that would remove or replace a large part of a folder asks once more, and a
-file changed on both sides is never settled for you. It is written in Rust with a native Slint
+old version, a sync that would remove or replace a large part of a folder asks once more, and in
+Two-way a file changed on both sides is never settled for you. It is written in Rust with a native Slint
 interface, with no browser engine inside: one small exe.
 
 A pair cannot be saved with a folder where a sync would reach Windows' files or VibeSync's own:
@@ -287,7 +287,7 @@ Builds are not reproducible yet. The hash and the signature show that your downl
 published file. They do not show that it was built from this source.
 
 There is a portable copy too, `VibeSync_<version>_x64-portable.zip`, on the same release page: the
-same two signed exes with a file named `portable` beside them, and no installer. Unzip it anywhere
+same two signed exes with a file named `portable` beside them, and no installer. Unzip it to a folder of your own
 and start `VibeSync.exe`; it keeps what it saves in `VibeSync-data` next to the exe. Its SHA-256 is in
 `SHA256SUMS.txt` as well.
 
